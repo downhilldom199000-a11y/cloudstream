@@ -34,6 +34,19 @@ tasks.withType<JavaExec> {
 compose.desktop {
     application {
         mainClass = "com.lagradost.cloudstream4.MainKt"
+
+        // Keep release packaging unminified for now. ProGuard 7.8.0 fails on
+        // optional integrations referenced by shared JVM dependencies (OkHttp's
+        // Graal/Conscrypt/OpenJSSE adapters, BouncyCastle, Jsoup RE2J, and the
+        // Compose Material 2 classes intentionally excluded above). These are
+        // not required by the desktop runtime; skipping shrinking avoids
+        // stripping or rejecting classes needed at runtime. The release
+        // EXE/MSI packaging tasks still produce optimized native installers
+        // through jpackage, without ProGuard shrinking.
+        buildTypes.release.proguard {
+            isEnabled.set(false)
+        }
+
         nativeDistributions {
             // This fork targets Windows desktop only. Keep Android builds in :app unchanged.
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
