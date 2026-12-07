@@ -54,10 +54,6 @@ jobs:
       - name: Set up Android SDK for shared project configuration
         uses: android-actions/setup-android@v4
 
-      - name: Install Android compile SDK
-        shell: pwsh
-        run: sdkmanager --channel=3 "platforms;android-37"
-
       - name: Install WiX Toolset for Windows installers
         shell: pwsh
         run: choco install wixtoolset --yes --no-progress
