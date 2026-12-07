@@ -53,9 +53,9 @@ compose.desktop {
             packageName = "CloudStream"
             packageVersion = "1.0.0"
 
-            val iconsRoot = project.file("desktop-icons")
+            // Do not set iconFile until a real .ico asset is committed.
+            // Compose Desktop/jpackage uses its default application icon otherwise.
             windows {
-                iconFile.set(iconsRoot.resolve("icon-windows.ico"))
                 // A stable upgrade UUID should be added before publishing upgrades to end users.
             }
         }
