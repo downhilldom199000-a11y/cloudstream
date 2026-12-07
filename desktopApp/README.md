@@ -40,6 +40,8 @@ From PowerShell at the repository root:
 
 The CI workflow runs the packaging tasks on a Windows runner and uploads the generated EXE/MSI files as the `CloudStream-Windows-installers` artifact.
 
+The desktop release packaging currently disables the Compose Desktop ProGuard shrinking step. The shared JVM dependency graph contains optional platform integrations (including GraalVM, Conscrypt, OpenJSSE, BouncyCastle, and RE2J) and references to excluded Material 2 classes; ProGuard treats these unresolved optional references as fatal. The release EXE/MSI tasks still run through the normal Compose Desktop packaging pipeline. Re-enable shrinking only after supplying and validating appropriate ProGuard rules against the complete desktop runtime.
+
 ## Extension compatibility
 
 CloudStream's Android extension ecosystem is not automatically portable to desktop. This branch intentionally rejects Android DEX and Android-resource-dependent packages instead of reporting them as successfully loaded. Compatibility must be implemented and verified extension by extension.
