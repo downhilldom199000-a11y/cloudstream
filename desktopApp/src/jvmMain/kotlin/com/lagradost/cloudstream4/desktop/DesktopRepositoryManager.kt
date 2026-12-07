@@ -75,9 +75,9 @@ class DesktopRepositoryManager : RepositoryManager {
         .connectTimeout(java.time.Duration.ofSeconds(20))
         .build()
     private val preferences = Preferences.userRoot().node("CloudStream/WindowsDesktop")
-    private val dataRoot = java.io.File(
-        System.getenv("APPDATA")?.let { java.io.File(it, "CloudStream") } ?: java.io.File(System.getProperty("user.home"), ".cloudstream")
-    )
+    private val dataRoot =
+        System.getenv("APPDATA")?.takeIf { it.isNotBlank() }?.let { java.io.File(it, "CloudStream") }
+            ?: java.io.File(System.getProperty("user.home"), ".cloudstream")
     private val extensionRoot = java.io.File(dataRoot, "Extensions")
     private val cacheRoot = java.io.File(dataRoot, "extension-runtime")
     private val loaded = linkedMapOf<String, LoadedPlugin>()
