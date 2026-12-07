@@ -56,7 +56,7 @@ jobs:
 
       - name: Install Android compile SDK
         shell: pwsh
-        run: sdkmanager "platforms;android-37"
+        run: sdkmanager --channel=3 "platforms;android-37"
 
       - name: Install WiX Toolset for Windows installers
         shell: pwsh
