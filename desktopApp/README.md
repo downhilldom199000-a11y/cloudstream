@@ -1,27 +1,35 @@
 # CloudStream for Windows
 
-This fork is being prepared as a Windows desktop distribution of CloudStream. The Android application in `:app` remains part of the project and is not replaced by the desktop target.
+This branch adds a native JVM/Compose Desktop application target to the CloudStream repository. It does not repackage the Android APK.
 
-## Current implementation status
+## Implemented in this branch
 
-- [x] A dedicated `windows-desktop-port` development branch.
-- [x] Compose Desktop packaging configured for Windows EXE and MSI installers.
-- [x] A Windows GitHub Actions workflow that attempts to build and upload both installers.
-- [ ] A desktop application shell connected to CloudStream's existing screens and navigation.
-- [ ] Windows-compatible media playback and playback controls.
-- [ ] Persistent Windows storage, settings, and downloads.
-- [ ] Extension discovery, loading, and runtime compatibility verification.
-- [ ] End-to-end tests on a Windows machine.
+- Windows EXE and MSI packaging configuration.
+- A desktop application shell with Home, Extensions, and Settings navigation.
+- Repository discovery and refresh through the shared extensions view model.
+- Repository metadata persistence in the current Windows user's Java Preferences store.
+- Extension package downloads with optional repository checksum verification.
+- A conservative JVM loader for packages that contain compatible JVM bytecode and extend the shared `BasePlugin` API.
+- A Windows GitHub Actions workflow that builds the installers and uploads them as an artifact.
 
-The current desktop entry point is still a small Compose sample. Installer configuration is not proof that the application is feature-complete or that it builds successfully. The first Windows Actions run must be checked before publishing any installer.
+## Known limitations
 
-## Build locally on Windows
+This is a desktop port foundation, **not yet a feature-complete CloudStream client**.
+
+- The full Android provider browsing/search screens have not been ported.
+- A Windows-native media player and playback integration have not been implemented.
+- Android DEX packages cannot be loaded by the JVM loader.
+- Extensions depending on Android framework classes, Android resources, or the Android app's `Plugin` subclass are not compatible with the current desktop runtime. A JVM-compatible archive alone does not guarantee compatibility.
+- General application settings and downloads do not yet have complete persistent Windows implementations.
+- A successful CI package build verifies compilation and installer generation; it does not replace interactive testing on a Windows machine.
+
+## Build on Windows
 
 Requirements:
 
 - JDK 17
-- Android SDK with platform 37 (the shared Gradle project configures an Android target)
-- WiX Toolset (required by Compose Desktop MSI packaging)
+- Android SDK (the shared Gradle project configures an Android target)
+- WiX Toolset (required for MSI packaging)
 
 From PowerShell at the repository root:
 
@@ -30,12 +38,12 @@ From PowerShell at the repository root:
 .\gradlew.bat :desktopApp:packageReleaseExe :desktopApp:packageReleaseMsi
 ```
 
-The CI workflow uses the same packaging tasks and uploads the generated EXE/MSI files as a workflow artifact.
+The CI workflow runs the packaging tasks on a Windows runner and uploads the generated EXE/MSI files as the `CloudStream-Windows-installers` artifact.
 
 ## Extension compatibility
 
-The shared extension API is built around JVM-compatible code, which gives this project a useful starting point. However, extensions that call Android framework APIs, Android services, Android UI classes, or Android-only media APIs will not automatically work on Windows. Compatibility must be measured extension by extension, with desktop adapters added where practical. No claim of full Android extension compatibility is made at this stage.
+CloudStream's Android extension ecosystem is not automatically portable to desktop. This branch intentionally rejects Android DEX and Android-resource-dependent packages instead of reporting them as successfully loaded. Compatibility must be implemented and verified extension by extension.
 
 ## Playback
 
-CloudStream's Android player is based on Android Media3/ExoPlayer. A Windows desktop player backend and an adapter for the app's playback contracts are still required. Until that work is implemented and tested, this fork should be considered a desktop build foundation, not a working streaming client.
+The Android application uses Android Media3/ExoPlayer. The Windows desktop target needs a separate desktop playback backend and an adapter for CloudStream's playback/provider contracts. Streaming playback is not implemented yet.
