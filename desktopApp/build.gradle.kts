@@ -33,27 +33,16 @@ compose.desktop {
     application {
         mainClass = "com.lagradost.cloudstream4.MainKt"
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            // This fork targets Windows desktop only. Keep Android builds in :app unchanged.
+            targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "CloudStream"
             packageVersion = "1.0.0"
 
             val iconsRoot = project.file("desktop-icons")
-            macOS {
-                // iconFile.set(iconsRoot.resolve("icon-mac.icns"))
-            }
             windows {
                 iconFile.set(iconsRoot.resolve("icon-windows.ico"))
-                // menuGroup = "Compose Examples"
-                // see https://wixtoolset.org/documentation/manual/v3/howtos/general/generate_guids.html
-                // upgradeUuid = ""
-            }
-            linux {
-                iconFile.set(iconsRoot.resolve("icon-linux.png"))
+                // A stable upgrade UUID should be added before publishing upgrades to end users.
             }
         }
-
-        //buildTypes.release.proguard {
-        //    configurationFiles.from(project.file("rules.pro"))
-        //}
     }
 }
