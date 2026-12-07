@@ -17,9 +17,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
+import java.net.HttpURLConnection
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -70,10 +68,6 @@ class DesktopRepositoryManager : RepositoryManager {
     )
 
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
-    private val client = HttpClient.newBuilder()
-        .followRedirects(HttpClient.Redirect.NORMAL)
-        .connectTimeout(java.time.Duration.ofSeconds(20))
-        .build()
     private val preferences = Preferences.userRoot().node("CloudStream/WindowsDesktop")
     private val dataRoot =
         System.getenv("APPDATA")?.takeIf { it.isNotBlank() }?.let { java.io.File(it, "CloudStream") }
@@ -208,25 +202,31 @@ class DesktopRepositoryManager : RepositoryManager {
         target.parentFile?.mkdirs()
         val temporary = java.io.File.createTempFile("cloudstream-", ".download", dataRoot.apply { mkdirs() })
         try {
-            val request = HttpRequest.newBuilder(URI(source.pluginUrl))
-                .timeout(java.time.Duration.ofMinutes(3))
-                .GET().build()
-            val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
-            require(response.statusCode() in 200..299) {
-                "Extension download failed: HTTP ${response.statusCode()}"
-            }
-            response.body().use { input ->
-                temporary.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var total = 0L
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        total += read
-                        downloadProgress(total, source.size)
+            val connection = URI(source.pluginUrl).toURL().openConnection() as HttpURLConnection
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 180_000
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty("User-Agent", "CloudStream-Windows")
+            try {
+                require(connection.responseCode in 200..299) {
+                    "Extension download failed: HTTP ${connection.responseCode}"
+                }
+                connection.inputStream.use { input ->
+                    temporary.outputStream().buffered().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            total += read
+                            downloadProgress(total, source.size)
+                        }
                     }
                 }
+            } finally {
+                connection.disconnect()
             }
             require(verifyDigest(temporary, source.digest)) {
                 "Extension checksum did not match the repository manifest."
@@ -270,15 +270,21 @@ class DesktopRepositoryManager : RepositoryManager {
     }
 
     private inline fun <reified T> fetchJson(url: String): T {
-        val request = HttpRequest.newBuilder(URI(url))
-            .timeout(java.time.Duration.ofSeconds(45))
-            .header("User-Agent", "CloudStream-Windows")
-            .GET().build()
-        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
-        require(response.statusCode() in 200..299) {
-            "Repository request failed: HTTP ${response.statusCode()} ($url)"
+        val connection = URI(url).toURL().openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.connectTimeout = 20_000
+        connection.readTimeout = 45_000
+        connection.instanceFollowRedirects = true
+        connection.setRequestProperty("User-Agent", "CloudStream-Windows")
+        try {
+            require(connection.responseCode in 200..299) {
+                "Repository request failed: HTTP ${connection.responseCode} ($url)"
+            }
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            return json.decodeFromString(body)
+        } finally {
+            connection.disconnect()
         }
-        return json.decodeFromString(response.body())
     }
 
     private fun pluginFile(repositoryUrl: String, internalName: String): java.io.File =
