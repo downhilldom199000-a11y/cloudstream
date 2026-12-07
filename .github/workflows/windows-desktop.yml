@@ -52,7 +52,7 @@ jobs:
           java-version: "17"
 
       - name: Set up Android SDK for shared project configuration
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Install Android compile SDK
         shell: pwsh
