@@ -109,6 +109,14 @@ class DesktopRepositoryManager : RepositoryManager {
             fetchJson<List<SitePlugin>>(resolvedListUrl).map { item ->
                 val installedFile = pluginFile(manifestUrl, item.internalName)
                 val language = item.language?.trim()?.takeIf(String::isNotEmpty)
+                val loadFailure = if (installedFile.isFile && verifyDigest(installedFile, DigestPair.parse(item.fileHash))) {
+                    runCatching { loadJvmPlugin(installedFile) }.exceptionOrNull()
+                } else {
+                    null
+                }
+                val installedLocation = if (installedFile.isFile && loadFailure == null &&
+                    runCatching { loaded.containsKey(installedFile.absolutePath) }.getOrDefault(false)
+                ) installedFile.absolutePath else null
                 Plugin(
                     info = PluginInfo(
                         name = item.name,
@@ -131,8 +139,8 @@ class DesktopRepositoryManager : RepositoryManager {
                         repositoryUrl = manifestUrl,
                         digest = DigestPair.parse(item.fileHash),
                     ),
-                    status = PluginStatus.Idle,
-                    downloadLocation = installedFile.takeIf { it.exists() }?.absolutePath,
+                    status = loadFailure?.let { PluginStatus.Failed(it) } ?: PluginStatus.Idle,
+                    downloadLocation = installedLocation,
                     repository = repositoryUuid,
                 )
             }
@@ -142,11 +150,14 @@ class DesktopRepositoryManager : RepositoryManager {
     }
 
     override fun getLocalPlugins(localUuid: kotlin.uuid.Uuid): List<Plugin> {
-        if (!extensionRoot.exists()) return emptyList()
-        return extensionRoot.walkTopDown()
+        // Repository-managed packages live in subdirectories. Only show manually placed
+        // top-level packages here to avoid duplicate entries in the local and repo lists.
+        return extensionRoot.listFiles()
+            .orEmpty()
             .filter { it.isFile && it.extension.equals("cs3", ignoreCase = true) }
             .mapNotNull { file ->
                 val manifest = readManifest(file) ?: return@mapNotNull null
+                runCatching { loadJvmPlugin(file) }.getOrNull() ?: return@mapNotNull null
                 Plugin(
                     info = PluginInfo(
                         name = manifest.name ?: file.nameWithoutExtension,
@@ -165,7 +176,7 @@ class DesktopRepositoryManager : RepositoryManager {
                     downloadLocation = file.absolutePath,
                     repository = localUuid,
                 )
-            }.toList()
+            }
     }
 
     override suspend fun deletePlugin(location: String) = withContext(Dispatchers.IO) {
@@ -220,12 +231,16 @@ class DesktopRepositoryManager : RepositoryManager {
             require(verifyDigest(temporary, source.digest)) {
                 "Extension checksum did not match the repository manifest."
             }
-            Files.move(
-                temporary.toPath(),
-                target.toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-                StandardCopyOption.ATOMIC_MOVE
-            )
+                try {
+                Files.move(
+                    temporary.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
         } finally {
             temporary.delete()
         }
