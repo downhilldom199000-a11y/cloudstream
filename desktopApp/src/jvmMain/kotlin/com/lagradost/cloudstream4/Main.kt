@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
@@ -52,7 +53,7 @@ fun main() = application {
         onCloseRequest = ::exitApplication,
         title = stringResource(Res.string.app_name),
         icon = painterResource(Res.drawable.default_icon),
-        state = WindowState(width = 1180.dp, height = 780.dp),
+        state = WindowState(size = DpSize(1180.dp, 780.dp)),
     ) {
         CloudStreamTheme(mode = CloudStreamThemeMode.Dark) {
             DesktopApplication()
