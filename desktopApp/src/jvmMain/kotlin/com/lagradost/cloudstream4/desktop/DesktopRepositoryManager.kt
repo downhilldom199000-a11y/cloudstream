@@ -1,0 +1,367 @@
+package com.lagradost.cloudstream4.desktop
+
+import com.lagradost.cloudstream3.InternalAPI
+import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.plugins.BasePlugin
+import com.lagradost.cloudstream3.APIHolder
+import com.lagradost.cloudstream4.viewmodels.DigestPair
+import com.lagradost.cloudstream4.viewmodels.Plugin
+import com.lagradost.cloudstream4.viewmodels.PluginDownloadSource
+import com.lagradost.cloudstream4.viewmodels.PluginInfo
+import com.lagradost.cloudstream4.viewmodels.PluginStatus
+import com.lagradost.cloudstream4.viewmodels.RepositoryInfo
+import com.lagradost.cloudstream4.viewmodels.RepositoryManager
+import kotlinx.collections.immutable.toPersistentList
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.prefs.Preferences
+import java.util.zip.ZipFile
+import java.net.URLClassLoader
+
+/**
+ * JVM desktop implementation of the shared extension repository contract.
+ *
+ * CloudStream's published Android extensions are commonly DEX-based. This loader deliberately
+ * accepts JVM class files/JARs only; it never pretends that Android DEX or Android framework
+ * dependencies can execute in a desktop JVM.
+ */
+@OptIn(InternalAPI::class)
+class DesktopRepositoryManager : RepositoryManager {
+    @Serializable
+    private data class RepoManifest(
+        val iconUrl: String? = null,
+        val name: String,
+        val description: String? = null,
+        val manifestVersion: Int = 1,
+        val pluginLists: List<String> = emptyList(),
+    )
+
+    @Serializable
+    private data class SitePlugin(
+        val url: String,
+        val status: Int = 1,
+        val version: Int = 1,
+        val apiVersion: Int = 1,
+        val name: String,
+        val internalName: String,
+        val authors: List<String> = emptyList(),
+        val description: String? = null,
+        val repositoryUrl: String? = null,
+        val tvTypes: List<String>? = null,
+        val language: String? = null,
+        val iconUrl: String? = null,
+        val fileSize: Long? = null,
+        val fileHash: String? = null,
+    )
+
+    private data class LoadedPlugin(
+        val file: File,
+        val instance: BasePlugin,
+        val loader: URLClassLoader,
+    )
+
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+    private val client = HttpClient.newBuilder()
+        .followRedirects(HttpClient.Redirect.NORMAL)
+        .connectTimeout(java.time.Duration.ofSeconds(20))
+        .build()
+    private val preferences = Preferences.userRoot().node("CloudStream/WindowsDesktop")
+    private val dataRoot = File(
+        System.getenv("APPDATA")?.let { File(it, "CloudStream") } ?: File(System.getProperty("user.home"), ".cloudstream")
+    )
+    private val extensionRoot = File(dataRoot, "Extensions")
+    private val cacheRoot = File(dataRoot, "extension-runtime")
+    private val loaded = linkedMapOf<String, LoadedPlugin>()
+    private val repositoriesKey = "repositories-v1"
+
+    override fun getRepositories(): List<RepositoryInfo> = synchronized(preferences) {
+        val raw = preferences.get(repositoriesKey, "[]")
+        runCatching { json.decodeFromString<List<RepositoryInfoJson>>(raw).map { it.toInfo() } }
+            .getOrDefault(emptyList())
+    }
+
+    override suspend fun getPlugins(
+        repository: RepositoryInfo,
+        repositoryUuid: kotlin.uuid.Uuid
+    ): Pair<RepositoryInfo, List<Plugin>> = withContext(Dispatchers.IO) {
+        val manifestUrl = normalizeRepositoryUrl(repository.url)
+        val manifest = fetchJson<RepoManifest>(manifestUrl)
+        require(manifest.pluginLists.size <= 10) {
+            "Repository contains too many plugin lists (maximum 10)."
+        }
+        val refreshed = RepositoryInfo(
+            iconUrl = manifest.iconUrl,
+            name = manifest.name,
+            url = manifestUrl,
+            description = manifest.description,
+        )
+        val plugins = manifest.pluginLists.flatMap { listUrl ->
+            val resolvedListUrl = URI(manifestUrl).resolve(listUrl).toString()
+            fetchJson<List<SitePlugin>>(resolvedListUrl).map { item ->
+                val installedFile = pluginFile(manifestUrl, item.internalName)
+                val language = item.language?.trim()?.takeIf(String::isNotEmpty)
+                Plugin(
+                    info = PluginInfo(
+                        name = item.name,
+                        internalName = item.internalName,
+                        version = item.version,
+                        tvTypes = item.tvTypes.orEmpty().mapNotNull {
+                            runCatching { TvType.valueOf(it) }.getOrNull()
+                        }.toPersistentList(),
+                        authors = item.authors.toPersistentList(),
+                        status = item.status,
+                        iconUrl = item.iconUrl,
+                        language = language,
+                        description = item.description,
+                        repositoryUrl = item.repositoryUrl,
+                    ),
+                    source = PluginDownloadSource(
+                        size = item.fileSize,
+                        internalName = item.internalName,
+                        pluginUrl = URI(resolvedListUrl).resolve(item.url).toString(),
+                        repositoryUrl = manifestUrl,
+                        digest = DigestPair.parse(item.fileHash),
+                    ),
+                    status = PluginStatus.Idle,
+                    downloadLocation = installedFile.takeIf(File::exists)?.absolutePath,
+                    repository = repositoryUuid,
+                )
+            }
+        }
+        updateRepositoryInfo(refreshed)
+        refreshed to plugins
+    }
+
+    override fun getLocalPlugins(localUuid: kotlin.uuid.Uuid): List<Plugin> {
+        if (!extensionRoot.exists()) return emptyList()
+        return extensionRoot.walkTopDown()
+            .filter { it.isFile && it.extension.equals("cs3", ignoreCase = true) }
+            .mapNotNull { file ->
+                val manifest = readManifest(file) ?: return@mapNotNull null
+                Plugin(
+                    info = PluginInfo(
+                        name = manifest.name ?: file.nameWithoutExtension,
+                        internalName = file.nameWithoutExtension,
+                        version = manifest.version ?: 0,
+                        tvTypes = emptyList<TvType>().toPersistentList(),
+                        authors = emptyList<String>().toPersistentList(),
+                        status = 1,
+                        iconUrl = null,
+                        language = null,
+                        description = null,
+                        repositoryUrl = null,
+                    ),
+                    source = null,
+                    status = PluginStatus.Idle,
+                    downloadLocation = file.absolutePath,
+                    repository = localUuid,
+                )
+            }.toList()
+    }
+
+    override suspend fun deletePlugin(location: String) = withContext(Dispatchers.IO) {
+        unload(location)
+        File(location).delete()
+    }
+
+    override suspend fun deleteRepository(repository: RepositoryInfo) = withContext(Dispatchers.IO) {
+        val repoUrl = normalizeRepositoryUrl(repository.url)
+        val next = getRepositories().filterNot { it.url == repoUrl }
+        saveRepositories(next)
+        val repoDir = File(extensionRoot, safeName(repoUrl))
+        repoDir.listFiles()?.forEach { unload(it.absolutePath) }
+        repoDir.deleteRecursively()
+    }
+
+    override suspend fun downloadPlugin(
+        source: PluginDownloadSource,
+        downloadProgress: (Long, Long?) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
+        val target = pluginFile(source.repositoryUrl, source.internalName)
+        if (target.exists() && verifyDigest(target, source.digest)) {
+            loadJvmPlugin(target)
+            return@withContext target.absolutePath
+        }
+
+        target.parentFile?.mkdirs()
+        val temporary = File.createTempFile("cloudstream-", ".download", dataRoot.apply { mkdirs() })
+        try {
+            val request = HttpRequest.newBuilder(URI(source.pluginUrl))
+                .timeout(java.time.Duration.ofMinutes(3))
+                .GET().build()
+            val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
+            require(response.statusCode() in 200..299) {
+                "Extension download failed: HTTP ${response.statusCode()}"
+            }
+            response.body().use { input ->
+                temporary.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        total += read
+                        downloadProgress(total, source.size)
+                    }
+                }
+            }
+            require(verifyDigest(temporary, source.digest)) {
+                "Extension checksum did not match the repository manifest."
+            }
+            Files.move(
+                temporary.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE
+            )
+        } finally {
+            temporary.delete()
+        }
+        loadJvmPlugin(target)
+        target.absolutePath
+    }
+
+    override suspend fun updateRepositoryInfo(repository: RepositoryInfo) {
+        val repositories = getRepositories().filterNot { it.url == repository.url } + repository
+        saveRepositories(repositories)
+    }
+
+    private fun saveRepositories(repositories: List<RepositoryInfo>) = synchronized(preferences) {
+        val stored = repositories.map {
+            RepositoryInfoJson(it.name, it.url, it.iconUrl, it.description)
+        }
+        preferences.put(repositoriesKey, json.encodeToString(stored))
+        preferences.flush()
+    }
+
+    private fun normalizeRepositoryUrl(value: String): String {
+        val input = value.trim()
+        require(input.startsWith("https://") || input.startsWith("http://")) {
+            "Enter a full repository URL beginning with https://"
+        }
+        return input
+    }
+
+    private inline fun <reified T> fetchJson(url: String): T {
+        val request = HttpRequest.newBuilder(URI(url))
+            .timeout(java.time.Duration.ofSeconds(45))
+            .header("User-Agent", "CloudStream-Windows")
+            .GET().build()
+        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+        require(response.statusCode() in 200..299) {
+            "Repository request failed: HTTP ${response.statusCode()} ($url)"
+        }
+        return json.decodeFromString(response.body())
+    }
+
+    private fun pluginFile(repositoryUrl: String, internalName: String): File =
+        File(File(extensionRoot, safeName(repositoryUrl)), "${safeName(internalName)}.cs3")
+
+    private fun safeName(value: String): String {
+        val cleaned = value.replace(Regex("[^A-Za-z0-9._-]"), "_").take(90)
+        return "${cleaned.ifBlank { "extension" }}-${value.hashCode().toUInt().toString(16)}"
+    }
+
+    private fun verifyDigest(file: File, expected: DigestPair?): Boolean {
+        if (expected == null) return true
+        val digest = MessageDigest.getInstance(expected.algorithm.uppercase().replace("-", ""))
+        val actual = file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+            digest.digest()
+        }
+        return actual.contentEquals(expected.digest)
+    }
+
+    private fun readManifest(file: File): BasePlugin.Manifest? = runCatching {
+        ZipFile(file).use { zip ->
+            val entry = zip.getEntry("manifest.json") ?: error("manifest.json missing")
+            zip.getInputStream(entry).bufferedReader().use {
+                json.decodeFromString<BasePlugin.Manifest>(it.readText())
+            }
+        }
+    }.getOrNull()
+
+    private fun loadJvmPlugin(file: File) {
+        if (loaded.containsKey(file.absolutePath)) return
+        val manifest = readManifest(file) ?: throw IllegalArgumentException(
+            "This extension has no readable manifest.json."
+        )
+        require(manifest.requiresResources.not()) {
+            "This extension requires Android APK resources, which are not available in the Windows runtime."
+        }
+        val extracted = File(cacheRoot, safeName(file.absolutePath))
+        extracted.mkdirs()
+        val classpath = mutableListOf<File>()
+        ZipFile(file).use { zip ->
+            val entries = zip.entries()
+            var hasDex = false
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.name.endsWith(".dex", ignoreCase = true)) hasDex = true
+                if (entry.name == "classes.jar" || entry.name.startsWith("libs/") && entry.name.endsWith(".jar")) {
+                    val out = File(extracted, entry.name.substringAfterLast('/'))
+                    zip.getInputStream(entry).use { input -> out.outputStream().use(input::copyTo) }
+                    classpath += out
+                }
+            }
+            if (classpath.isEmpty() && !hasDex) {
+                // Some JVM extension archives place .class files directly in the outer archive.
+                classpath += file
+            }
+            require(classpath.isNotEmpty()) {
+                "This is an Android DEX extension. Windows JVM loading is not supported for this package yet."
+            }
+        }
+        val loader = URLClassLoader(classpath.map { it.toURI().toURL() }.toTypedArray(), BasePlugin::class.java.classLoader)
+        try {
+            val className = requireNotNull(manifest.pluginClassName) { "Plugin manifest is missing pluginClassName." }
+            val pluginClass = loader.loadClass(className)
+            require(BasePlugin::class.java.isAssignableFrom(pluginClass)) {
+                "Plugin class does not extend CloudStream BasePlugin."
+            }
+            val instance = pluginClass.getDeclaredConstructor().newInstance() as BasePlugin
+            instance.filename = file.absolutePath
+            instance.load()
+            loaded[file.absolutePath] = LoadedPlugin(file, instance, loader)
+        } catch (error: Throwable) {
+            runCatching { loader.close() }
+            throw IllegalStateException(
+                "Could not load this extension in the Windows JVM. It may depend on Android APIs or Android-only libraries: ${error.message}",
+                error
+            )
+        }
+    }
+
+    private fun unload(location: String) {
+        val plugin = loaded.remove(location) ?: return
+        runCatching { plugin.instance.beforeUnload() }
+        APIHolder.apis.filter { it.sourcePlugin == location }.forEach(APIHolder::removePluginMapping)
+        runCatching { plugin.loader.close() }
+    }
+
+    @Serializable
+    private data class RepositoryInfoJson(
+        val name: String,
+        val url: String,
+        val iconUrl: String? = null,
+        val description: String? = null,
+    ) {
+        fun toInfo() = RepositoryInfo(iconUrl, name, url, description)
+    }
+}
