@@ -1,62 +1,264 @@
 package com.lagradost.cloudstream4
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
-import com.lagradost.cloudstream4.compose.BlackButton
-import com.lagradost.cloudstream4.compose.LocalFocusOutlineDefault
-import com.lagradost.cloudstream4.compose.WhiteButton
+import com.lagradost.cloudstream3.InternalAPI
+import com.lagradost.cloudstream4.desktop.DesktopRepositoryManager
+import com.lagradost.cloudstream4.theme.CloudStreamTheme
+import com.lagradost.cloudstream4.theme.CloudStreamThemeMode
+import com.lagradost.cloudstream4.viewmodels.ExtensionsAction
+import com.lagradost.cloudstream4.viewmodels.ExtensionsViewModel2
+import com.lagradost.cloudstream4.viewmodels.PluginStatus
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
 import com.lagradost.cloudstream4.generated.resources.Res
 import com.lagradost.cloudstream4.generated.resources.app_name
 import com.lagradost.cloudstream4.generated.resources.default_icon
-import com.lagradost.cloudstream4.generated.resources.preview
-import com.lagradost.cloudstream4.theme.CloudStreamTheme
-import com.lagradost.cloudstream4.theme.CloudStreamThemeMode
-import com.mihon.presentation.settings.widget.SwitchPreferenceWidget
-import org.jetbrains.compose.resources.painterResource
-import org.jetbrains.compose.resources.stringResource
+
+private enum class DesktopPage { Home, Extensions, Settings }
 
 fun main() = application {
     Window(
         onCloseRequest = ::exitApplication,
         title = stringResource(Res.string.app_name),
-        icon = painterResource(Res.drawable.default_icon)
+        icon = painterResource(Res.drawable.default_icon),
+        state = WindowState(width = 1180.dp, height = 780.dp),
     ) {
         CloudStreamTheme(mode = CloudStreamThemeMode.Dark) {
-            CompositionLocalProvider(LocalFocusOutlineDefault provides false) {
-                Scaffold(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentColor = MaterialTheme.colorScheme.onBackground
-                ) {
-                    Column {
-                        Text("Hello, World!")
-                        Row {
-                            WhiteButton("Hello in White") {
-                            }
-                            BlackButton("Hello in Black") {
-                            }
+            DesktopApplication()
+        }
+    }
+}
+
+@Composable
+private fun DesktopApplication() {
+    var page by remember { mutableStateOf(DesktopPage.Home) }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+    ) { padding ->
+        Row(Modifier.fillMaxSize().padding(padding)) {
+            NavigationRail {
+                NavigationRailItem(
+                    selected = page == DesktopPage.Home,
+                    onClick = { page = DesktopPage.Home },
+                    icon = { Text("⌂") },
+                    label = { Text("Home") },
+                )
+                NavigationRailItem(
+                    selected = page == DesktopPage.Extensions,
+                    onClick = { page = DesktopPage.Extensions },
+                    icon = { Text("▦") },
+                    label = { Text("Extensions") },
+                )
+                NavigationRailItem(
+                    selected = page == DesktopPage.Settings,
+                    onClick = { page = DesktopPage.Settings },
+                    icon = { Text("⚙") },
+                    label = { Text("Settings") },
+                )
+            }
+            Surface(
+                modifier = Modifier.fillMaxSize().padding(start = 18.dp),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                when (page) {
+                    DesktopPage.Home -> HomePage()
+                    DesktopPage.Extensions -> ExtensionsPage()
+                    DesktopPage.Settings -> SettingsPage()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomePage() {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text("CloudStream", style = MaterialTheme.typography.headlineLarge)
+        Text(
+            "Windows desktop",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Desktop runtime", style = MaterialTheme.typography.titleLarge)
+                Text("The desktop application now has its own extension repository manager and JVM plugin-loading path.")
+                Text("Add an extension repository from the Extensions page to discover compatible extensions.")
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Compatibility notice", style = MaterialTheme.typography.titleLarge)
+                Text("Android DEX extensions and extensions that require Android framework APIs cannot run directly in the Windows JVM. The desktop loader checks the package and reports unsupported formats instead of marking them as installed.")
+            }
+        }
+        Text(
+            "Streaming playback and the complete Android application interface are still under development.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@OptIn(InternalAPI::class)
+@Composable
+private fun ExtensionsPage() {
+    val viewModel = remember {
+        ExtensionsViewModel2(
+            settings = AppSettings(),
+            manager = DesktopRepositoryManager(),
+        )
+    }
+    val state by viewModel.state.collectAsState()
+    var repositoryUrl by remember { mutableStateOf("") }
+
+    LaunchedEffect(viewModel) {
+        viewModel.onAction(ExtensionsAction.Init)
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Extensions", style = MaterialTheme.typography.headlineLarge)
+        Text(
+            "Browse extension repositories and install packages supported by the desktop JVM runtime.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedTextField(
+                value = repositoryUrl,
+                onValueChange = { repositoryUrl = it },
+                modifier = Modifier.weight(1f),
+                label = { Text("Repository URL") },
+                placeholder = { Text("https://…/repo.json") },
+                singleLine = true,
+            )
+            Button(
+                onClick = {
+                    viewModel.onAction(ExtensionsAction.DownloadRepositoryWithDialog(repositoryUrl))
+                },
+                enabled = repositoryUrl.isNotBlank(),
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                Text("Add repository")
+            }
+        }
+
+        state.addDialog?.let { dialog ->
+            Text(
+                text = if (dialog.loading) "Loading repository…" else dialog.error?.message ?: "Repository loaded.",
+                color = if (dialog.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Text("Repositories", style = MaterialTheme.typography.titleLarge)
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(state.repositories.data.values.toList(), key = { it.uuid.toString() }) { repository ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(repository.info.name, style = MaterialTheme.typography.titleMedium)
+                        Text(repository.info.url, style = MaterialTheme.typography.bodySmall)
+                        repository.info.description?.let { Text(it) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = {
+                                viewModel.onAction(ExtensionsAction.SelectRepository(repository.uuid))
+                            }) { Text("Show extensions") }
+                            TextButton(onClick = {
+                                viewModel.onAction(ExtensionsAction.ReloadRepository(repository.uuid))
+                            }) { Text("Refresh") }
+                            TextButton(onClick = {
+                                viewModel.onAction(ExtensionsAction.DeleteRepository(repository.uuid))
+                            }) { Text("Remove") }
                         }
-                        var checked by remember { mutableStateOf(false) }
-                        SwitchPreferenceWidget(
-                            title = "hello", subtitle = "world", icon = painterResource(
-                                Res.drawable.preview
-                            ),
-                            checked = checked,
-                            onCheckedChanged = { checked = !checked }
-                        )
                     }
                 }
             }
 
+            item {
+                Text("Available extensions", style = MaterialTheme.typography.titleLarge)
+            }
+            items(state.plugins.data.values.toList(), key = { it.uuid.toString() }) { plugin ->
+                Card(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(plugin.info.name, style = MaterialTheme.typography.titleMedium)
+                            Text("Version ${plugin.info.version} · ${plugin.info.language ?: "Language unspecified"}")
+                            plugin.info.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            val status = when (plugin.status) {
+                                is PluginStatus.Downloading -> "Downloading…"
+                                is PluginStatus.Failed -> "Failed: ${plugin.status.cause.message ?: "unknown error"}"
+                                PluginStatus.Idle -> if (plugin.downloadLocation != null) "Installed" else "Available"
+                            }
+                            Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (plugin.downloadLocation == null && plugin.source != null) {
+                            Button(onClick = {
+                                viewModel.onAction(ExtensionsAction.DownloadPlugin(plugin.uuid))
+                            }) { Text("Install") }
+                        } else if (plugin.downloadLocation != null) {
+                            TextButton(onClick = {
+                                viewModel.onAction(ExtensionsAction.DeletePlugin(plugin.uuid))
+                            }) { Text("Remove") }
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun SettingsPage() {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Settings", style = MaterialTheme.typography.headlineLarge)
+        Text("Windows settings and persistent preference storage will be connected here.")
+        Text("Extension repository URLs are stored in the current Windows user profile.")
     }
 }
