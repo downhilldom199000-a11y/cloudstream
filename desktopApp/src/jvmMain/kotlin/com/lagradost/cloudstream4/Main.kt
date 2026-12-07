@@ -231,7 +231,7 @@ private fun ExtensionsPage() {
                             plugin.info.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                             val status = when (plugin.status) {
                                 is PluginStatus.Downloading -> "Downloading…"
-                                is PluginStatus.Failed -> "Failed: ${plugin.status.cause.message ?: "unknown error"}"
+                                is PluginStatus.Failed -> "Failed: ${(plugin.status as PluginStatus.Failed).cause.message ?: "unknown error"}"
                                 PluginStatus.Idle -> if (plugin.downloadLocation != null) "Installed" else "Available"
                             }
                             Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
