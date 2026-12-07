@@ -70,7 +70,7 @@ jobs:
         with:
           name: CloudStream-Windows-installers
           path: |
-            desktopApp/build/compose/binaries/main-release/*.exe
-            desktopApp/build/compose/binaries/main-release/*.msi
+            desktopApp/build/compose/binaries/main-release/**/*.exe
+            desktopApp/build/compose/binaries/main-release/**/*.msi
           if-no-files-found: error
           retention-days: 14
