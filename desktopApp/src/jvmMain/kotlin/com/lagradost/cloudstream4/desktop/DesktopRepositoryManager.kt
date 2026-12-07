@@ -16,7 +16,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -65,7 +64,7 @@ class DesktopRepositoryManager : RepositoryManager {
     )
 
     private data class LoadedPlugin(
-        val file: File,
+        val file: java.io.File,
         val instance: BasePlugin,
         val loader: URLClassLoader,
     )
@@ -76,11 +75,11 @@ class DesktopRepositoryManager : RepositoryManager {
         .connectTimeout(java.time.Duration.ofSeconds(20))
         .build()
     private val preferences = Preferences.userRoot().node("CloudStream/WindowsDesktop")
-    private val dataRoot = File(
-        System.getenv("APPDATA")?.let { File(it, "CloudStream") } ?: File(System.getProperty("user.home"), ".cloudstream")
+    private val dataRoot = java.io.File(
+        System.getenv("APPDATA")?.let { java.io.File(it, "CloudStream") } ?: java.io.File(System.getProperty("user.home"), ".cloudstream")
     )
-    private val extensionRoot = File(dataRoot, "Extensions")
-    private val cacheRoot = File(dataRoot, "extension-runtime")
+    private val extensionRoot = java.io.File(dataRoot, "Extensions")
+    private val cacheRoot = java.io.File(dataRoot, "extension-runtime")
     private val loaded = linkedMapOf<String, LoadedPlugin>()
     private val repositoriesKey = "repositories-v1"
 
@@ -133,7 +132,7 @@ class DesktopRepositoryManager : RepositoryManager {
                         digest = DigestPair.parse(item.fileHash),
                     ),
                     status = PluginStatus.Idle,
-                    downloadLocation = installedFile.takeIf(File::exists)?.absolutePath,
+                    downloadLocation = installedFile.takeIf { it.exists() }?.absolutePath,
                     repository = repositoryUuid,
                 )
             }
@@ -171,16 +170,18 @@ class DesktopRepositoryManager : RepositoryManager {
 
     override suspend fun deletePlugin(location: String) = withContext(Dispatchers.IO) {
         unload(location)
-        File(location).delete()
+        java.io.File(location).delete()
+        Unit
     }
 
     override suspend fun deleteRepository(repository: RepositoryInfo) = withContext(Dispatchers.IO) {
         val repoUrl = normalizeRepositoryUrl(repository.url)
         val next = getRepositories().filterNot { it.url == repoUrl }
         saveRepositories(next)
-        val repoDir = File(extensionRoot, safeName(repoUrl))
+        val repoDir = java.io.File(extensionRoot, safeName(repoUrl))
         repoDir.listFiles()?.forEach { unload(it.absolutePath) }
         repoDir.deleteRecursively()
+        Unit
     }
 
     override suspend fun downloadPlugin(
@@ -194,7 +195,7 @@ class DesktopRepositoryManager : RepositoryManager {
         }
 
         target.parentFile?.mkdirs()
-        val temporary = File.createTempFile("cloudstream-", ".download", dataRoot.apply { mkdirs() })
+        val temporary = java.io.File.createTempFile("cloudstream-", ".download", dataRoot.apply { mkdirs() })
         try {
             val request = HttpRequest.newBuilder(URI(source.pluginUrl))
                 .timeout(java.time.Duration.ofMinutes(3))
@@ -265,15 +266,15 @@ class DesktopRepositoryManager : RepositoryManager {
         return json.decodeFromString(response.body())
     }
 
-    private fun pluginFile(repositoryUrl: String, internalName: String): File =
-        File(File(extensionRoot, safeName(repositoryUrl)), "${safeName(internalName)}.cs3")
+    private fun pluginFile(repositoryUrl: String, internalName: String): java.io.File =
+        java.io.File(java.io.File(extensionRoot, safeName(repositoryUrl)), "${safeName(internalName)}.cs3")
 
     private fun safeName(value: String): String {
         val cleaned = value.replace(Regex("[^A-Za-z0-9._-]"), "_").take(90)
         return "${cleaned.ifBlank { "extension" }}-${value.hashCode().toUInt().toString(16)}"
     }
 
-    private fun verifyDigest(file: File, expected: DigestPair?): Boolean {
+    private fun verifyDigest(file: java.io.File, expected: DigestPair?): Boolean {
         if (expected == null) return true
         val digest = MessageDigest.getInstance(expected.algorithm.uppercase().replace("-", ""))
         val actual = file.inputStream().use { input ->
@@ -288,7 +289,7 @@ class DesktopRepositoryManager : RepositoryManager {
         return actual.contentEquals(expected.digest)
     }
 
-    private fun readManifest(file: File): BasePlugin.Manifest? = runCatching {
+    private fun readManifest(file: java.io.File): BasePlugin.Manifest? = runCatching {
         ZipFile(file).use { zip ->
             val entry = zip.getEntry("manifest.json") ?: error("manifest.json missing")
             zip.getInputStream(entry).bufferedReader().use {
@@ -297,7 +298,7 @@ class DesktopRepositoryManager : RepositoryManager {
         }
     }.getOrNull()
 
-    private fun loadJvmPlugin(file: File) {
+    private fun loadJvmPlugin(file: java.io.File) {
         if (loaded.containsKey(file.absolutePath)) return
         val manifest = readManifest(file) ?: throw IllegalArgumentException(
             "This extension has no readable manifest.json."
@@ -305,9 +306,9 @@ class DesktopRepositoryManager : RepositoryManager {
         require(manifest.requiresResources.not()) {
             "This extension requires Android APK resources, which are not available in the Windows runtime."
         }
-        val extracted = File(cacheRoot, safeName(file.absolutePath))
+        val extracted = java.io.File(cacheRoot, safeName(file.absolutePath))
         extracted.mkdirs()
-        val classpath = mutableListOf<File>()
+        val classpath = mutableListOf<java.io.File>()
         ZipFile(file).use { zip ->
             val entries = zip.entries()
             var hasDex = false
@@ -315,7 +316,7 @@ class DesktopRepositoryManager : RepositoryManager {
                 val entry = entries.nextElement()
                 if (entry.name.endsWith(".dex", ignoreCase = true)) hasDex = true
                 if (entry.name == "classes.jar" || entry.name.startsWith("libs/") && entry.name.endsWith(".jar")) {
-                    val out = File(extracted, entry.name.substringAfterLast('/'))
+                    val out = java.io.File(extracted, entry.name.substringAfterLast('/'))
                     zip.getInputStream(entry).use { input -> out.outputStream().use(input::copyTo) }
                     classpath += out
                 }
