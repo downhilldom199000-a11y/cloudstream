@@ -1,0 +1,6 @@
+{
+  "name": "Asia2TV 2 (Desktop)",
+  "pluginClassName": "com.asia2tv.Asia2tvDesktopPlugin",
+  "requiresResources": false,
+  "version": 5
+}
