@@ -64,7 +64,7 @@ import com.lagradost.cloudstream4.generated.resources.Res
 import com.lagradost.cloudstream4.generated.resources.app_name
 import com.lagradost.cloudstream4.generated.resources.default_icon
 
-private enum class DesktopPage { Home, Extensions, Settings }
+private enum class DesktopPage { Home, Player, Extensions, Settings }
 
 fun main() = application {
     Window(
@@ -82,6 +82,7 @@ fun main() = application {
 @Composable
 private fun DesktopApplication() {
     var page by remember { mutableStateOf(DesktopPage.Home) }
+    var playerUrl by remember { mutableStateOf<String?>(null) }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
@@ -93,6 +94,12 @@ private fun DesktopApplication() {
                     onClick = { page = DesktopPage.Home },
                     icon = { Text("⌂") },
                     label = { Text("Home") },
+                )
+                NavigationRailItem(
+                    selected = page == DesktopPage.Player,
+                    onClick = { page = DesktopPage.Player },
+                    icon = { Text("▶") },
+                    label = { Text("Player") },
                 )
                 NavigationRailItem(
                     selected = page == DesktopPage.Extensions,
@@ -112,7 +119,8 @@ private fun DesktopApplication() {
                 color = MaterialTheme.colorScheme.background,
             ) {
                 when (page) {
-                    DesktopPage.Home -> HomePage()
+                    DesktopPage.Home -> HomePage(onPlayStream = { url -> playerUrl = url; page = DesktopPage.Player })
+                    DesktopPage.Player -> DesktopPlayerPage(url = playerUrl)
                     DesktopPage.Extensions -> ExtensionsPage()
                     DesktopPage.Settings -> SettingsPage()
                 }
@@ -122,7 +130,7 @@ private fun DesktopApplication() {
 }
 
 @Composable
-private fun HomePage() {
+private fun HomePage(onPlayStream: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var detailLoading by remember { mutableStateOf(false) }
@@ -322,10 +330,15 @@ private fun HomePage() {
                                 Text(stream.name, style = MaterialTheme.typography.titleMedium)
                                 Text("${stream.quality}p · ${stream.type}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(stream.url, style = MaterialTheme.typography.bodySmall)
-                                TextButton(onClick = {
-                                    runCatching { Desktop.getDesktop().browse(URI(stream.url)) }
-                                        .onFailure { status = "Could not open stream URL: ${it.message}" }
-                                }) { Text("Open stream in browser") }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { onPlayStream(stream.url) }) {
+                                        Text("Play in CloudStream")
+                                    }
+                                    TextButton(onClick = {
+                                        runCatching { Desktop.getDesktop().browse(URI(stream.url)) }
+                                            .onFailure { status = "Could not open stream URL: ${it.message}" }
+                                    }) { Text("Open externally") }
+                                }
                             }
                         }
                     }
