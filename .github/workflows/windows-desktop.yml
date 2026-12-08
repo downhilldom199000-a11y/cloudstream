@@ -66,12 +66,52 @@ jobs:
         shell: pwsh
         run: .\gradlew.bat :desktopApp:packageReleaseExe :desktopApp:packageReleaseMsi --stacktrace
 
-      - name: Upload Windows installers
+      - name: Install MSI and smoke-test application startup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $log = Join-Path $PWD "desktopApp/build/desktop-smoke-test.log"
+          New-Item -ItemType Directory -Force (Split-Path $log) | Out-Null
+          try {
+            $msi = Get-ChildItem "desktopApp/build/compose/binaries/main-release" -Filter "*.msi" -Recurse | Select-Object -First 1
+            if (-not $msi) { throw "No MSI installer was produced." }
+            "Installer: $($msi.FullName)" | Tee-Object -FilePath $log
+            $install = Start-Process msiexec.exe -ArgumentList @("/i", "`"$($msi.FullName)`"", "/qn", "/norestart") -Wait -PassThru
+            "MSI exit code: $($install.ExitCode)" | Tee-Object -FilePath $log -Append
+            if ($install.ExitCode -notin @(0, 3010)) { throw "MSI installation failed with exit code $($install.ExitCode)." }
+
+            $app = Join-Path $env:ProgramFiles "CloudStream/CloudStream.exe"
+            if (-not (Test-Path $app)) {
+              $app = Get-ChildItem $env:ProgramFiles -Filter "CloudStream.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+            }
+            if (-not $app -or -not (Test-Path $app)) { throw "Installed CloudStream.exe was not found under Program Files." }
+            "Launching: $app" | Tee-Object -FilePath $log -Append
+            $process = Start-Process -FilePath $app -PassThru
+            Start-Sleep -Seconds 15
+            $process.Refresh()
+            if ($process.HasExited) {
+              "Application exited during startup. Exit code: $($process.ExitCode)" | Tee-Object -FilePath $log -Append
+              throw "CloudStream exited during the 15-second startup smoke test."
+            }
+            "Application remained running for 15 seconds (PID $($process.Id))." | Tee-Object -FilePath $log -Append
+            Stop-Process -Id $process.Id -Force
+          } catch {
+            "SMOKE TEST FAILED: $($_.Exception.Message)" | Tee-Object -FilePath $log -Append
+            Get-WinEvent -FilterHashtable @{LogName="Application"; StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue |
+              Where-Object { $_.LevelDisplayName -in @("Error", "Critical") } |
+              Select-Object -First 20 TimeCreated, ProviderName, Id, Message |
+              Format-List | Out-String | Add-Content -Path $log
+            throw
+          }
+
+      - name: Upload Windows installers and startup diagnostics
+        if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: CloudStream-Windows-installers
+          name: CloudStream-Windows-installers-and-diagnostics
           path: |
             desktopApp/build/compose/binaries/main-release/**/*.exe
             desktopApp/build/compose/binaries/main-release/**/*.msi
-          if-no-files-found: error
+            desktopApp/build/desktop-smoke-test.log
+          if-no-files-found: warn
           retention-days: 14
