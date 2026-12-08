@@ -99,7 +99,7 @@ class DesktopRepositoryManager : RepositoryManager {
             description = manifest.description,
         )
         val plugins = manifest.pluginLists.flatMap { listUrl ->
-            val resolvedListUrl = URI(manifestUrl).resolve(listUrl).toString()
+            val resolvedListUrl = parseUri(manifestUrl).resolve(parseUri(listUrl)).toString()
             fetchJson<List<SitePlugin>>(resolvedListUrl).map { item ->
                 val installedFile = pluginFile(manifestUrl, item.internalName)
                 val language = item.language?.trim()?.takeIf(String::isNotEmpty)
@@ -129,7 +129,7 @@ class DesktopRepositoryManager : RepositoryManager {
                     source = PluginDownloadSource(
                         size = item.fileSize,
                         internalName = item.internalName,
-                        pluginUrl = URI(resolvedListUrl).resolve(item.url).toString(),
+                        pluginUrl = parseUri(resolvedListUrl).resolve(parseUri(item.url)).toString(),
                         repositoryUrl = manifestUrl,
                         digest = DigestPair.parse(item.fileHash),
                     ),
@@ -202,7 +202,7 @@ class DesktopRepositoryManager : RepositoryManager {
         target.parentFile?.mkdirs()
         val temporary = java.io.File.createTempFile("cloudstream-", ".download", dataRoot.apply { mkdirs() })
         try {
-            val connection = URI(source.pluginUrl).toURL().openConnection() as HttpURLConnection
+            val connection = parseUri(source.pluginUrl).toURL().openConnection() as HttpURLConnection
             connection.requestMethod = "GET"
             connection.connectTimeout = 20_000
             connection.readTimeout = 180_000
@@ -231,7 +231,7 @@ class DesktopRepositoryManager : RepositoryManager {
             require(verifyDigest(temporary, source.digest)) {
                 "Extension checksum did not match the repository manifest."
             }
-                try {
+            try {
                 Files.move(
                     temporary.toPath(),
                     target.toPath(),
@@ -263,14 +263,23 @@ class DesktopRepositoryManager : RepositoryManager {
 
     private fun normalizeRepositoryUrl(value: String): String {
         val input = value.trim()
-        require(input.startsWith("https://") || input.startsWith("http://")) {
+        val uri = parseUri(input)
+        require(uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) {
             "Enter a full repository URL beginning with https://"
         }
-        return input
+        require(!uri.host.isNullOrBlank()) { "Repository URL must include a valid host name." }
+        return uri.toString()
     }
 
+    /**
+     * Repository manifests are third-party data and sometimes contain literal spaces in
+     * package filenames. Quote those spaces before java.net.URI parses the URL. Existing
+     * percent-escapes are left untouched, so already-encoded URLs are not double-encoded.
+     */
+    private fun parseUri(value: String): URI = URI(value.trim().replace(" ", "%20"))
+
     private inline fun <reified T> fetchJson(url: String): T {
-        val connection = URI(url).toURL().openConnection() as HttpURLConnection
+        val connection = parseUri(url).toURL().openConnection() as HttpURLConnection
         connection.requestMethod = "GET"
         connection.connectTimeout = 20_000
         connection.readTimeout = 45_000
