@@ -22,6 +22,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -497,12 +498,70 @@ private fun ExtensionsPage() {
 
 @Composable
 private fun SettingsPage() {
+    val settings = rememberAppSettings()
+    var autoPlay by remember { mutableStateOf(settings.player.autoPlayEnabled.get()) }
+    var skipOpening by remember { mutableStateOf(settings.player.skipOpEnabled.get()) }
+    var suggestions by remember { mutableStateOf(settings.ui.searchSuggestions.get()) }
+    var proxy by remember { mutableStateOf(settings.general.jsdelivrProxy.get()) }
+    var downloadPath by remember { mutableStateOf(settings.general.downloadPath.get()) }
+
     Column(
         modifier = Modifier.fillMaxSize().padding(28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineLarge)
-        Text("Windows settings and persistent preference storage will be connected here.")
-        Text("Extension repository URLs are stored in the current Windows user profile.")
+        Text("Preferences are saved to your Windows profile and restored after restarting CloudStream.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.weight(1f)) {
+                Text("Automatically play next episode", style = MaterialTheme.typography.titleMedium)
+                Text("Continue to the next episode when available.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = autoPlay, onCheckedChange = {
+                autoPlay = it
+                settings.player.autoPlayEnabled.set(it)
+            })
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.weight(1f)) {
+                Text("Skip opening sequences", style = MaterialTheme.typography.titleMedium)
+                Text("Use opening-skip metadata when a provider supplies it.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = skipOpening, onCheckedChange = {
+                skipOpening = it
+                settings.player.skipOpEnabled.set(it)
+            })
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.weight(1f)) {
+                Text("Search suggestions", style = MaterialTheme.typography.titleMedium)
+                Text("Enable suggestions where supported by providers.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = suggestions, onCheckedChange = {
+                suggestions = it
+                settings.ui.searchSuggestions.set(it)
+            })
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.weight(1f)) {
+                Text("Use jsDelivr proxy", style = MaterialTheme.typography.titleMedium)
+                Text("Use the CDN proxy option for supported resources.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = proxy, onCheckedChange = {
+                proxy = it
+                settings.general.jsdelivrProxy.set(it)
+            })
+        }
+        Text("Download folder", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            value = downloadPath,
+            onValueChange = { downloadPath = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Folder path (blank uses the default)") },
+            singleLine = true,
+        )
+        Button(onClick = { settings.general.downloadPath.set(downloadPath.trim()) }) {
+            Text("Save download folder")
+        }
     }
 }
