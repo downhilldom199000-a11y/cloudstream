@@ -10,6 +10,9 @@ dependencies {
     compileOnly(project(":desktopApp"))
     compileOnly(project(":library"))
     compileOnly(libs.jsoup)
+    // Jsoup annotates nullable JVM APIs with JSpecify; Kotlin needs the annotation
+    // classes available while compiling the provider source.
+    compileOnly("org.jspecify:jspecify:1.0.0")
     compileOnly(libs.json)
     compileOnly(libs.kotlinx.coroutines.core)
     compileOnly(libs.jackson.module.kotlin)
