@@ -47,6 +47,7 @@ import com.lagradost.cloudstream3.LiveStreamLoadResponse
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.AnimeLoadResponse
 import com.lagradost.cloudstream3.Episode
+import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import java.awt.Desktop
 import java.net.URI
@@ -131,9 +132,27 @@ private fun HomePage() {
     var detailProvider by remember { mutableStateOf<MainAPI?>(null) }
     var extracting by remember { mutableStateOf(false) }
     val results = remember { mutableStateListOf<SearchResponse>() }
+    val homeRows = remember { mutableStateListOf<Pair<String, SearchResponse>>() }
     val streams = remember { mutableStateListOf<ExtractorLink>() }
     val scope = rememberCoroutineScope()
     val providers = APIHolder.apis.distinctBy { it.name }.sortedBy { it.name.lowercase() }
+
+    LaunchedEffect(providers) {
+        homeRows.clear()
+        providers.filter { it.hasMainPage }.forEach { provider ->
+            provider.mainPage.filter { it.name.isNotBlank() }.forEach { page ->
+                runCatching {
+                    val response = provider.getMainPage(
+                        1,
+                        MainPageRequest(page.name, page.data, page.horizontalImages),
+                    )
+                    response?.items.orEmpty().forEach { row ->
+                        row.list.forEach { item -> homeRows.add("${provider.name} · ${row.name}" to item) }
+                    }
+                }
+            }
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(28.dp),
@@ -188,6 +207,29 @@ private fun HomePage() {
             }
             Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (query.isBlank() && homeRows.isNotEmpty()) {
+                    item { Text("Provider homepages", style = MaterialTheme.typography.titleLarge) }
+                    items(homeRows) { (section, result) ->
+                        Card(Modifier.fillMaxWidth().clickable(enabled = !detailLoading) {
+                            selected = result
+                            detailLoading = true
+                            scope.launch {
+                                val provider = APIHolder.getApiFromNameNull(result.apiName)
+                                try {
+                                    val loaded = provider?.load(result.url)
+                                    if (loaded != null) { detailProvider = provider; detail = loaded; status = "Title details loaded." }
+                                    else status = "The provider returned no title details."
+                                } catch (error: Throwable) { status = "Could not load title: ${error.message ?: error::class.simpleName}" }
+                                finally { detailLoading = false }
+                            }
+                        }) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(result.name, style = MaterialTheme.typography.titleMedium)
+                                Text(section, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
                 items(results) { result ->
                     Card(Modifier.fillMaxWidth().clickable(enabled = !detailLoading) {
                         selected = result
