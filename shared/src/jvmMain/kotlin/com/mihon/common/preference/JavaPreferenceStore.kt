@@ -31,9 +31,12 @@ class JavaPreferenceStore(
 
     override fun getStringSet(key: String, defaultValue: Set<String>): PreferenceData<Set<String>> =
         data(key, defaultValue, {
-            node.get(key, null)?.split(".").orEmpty().mapNotNull { encoded ->
-                runCatching { String(Base64.getUrlDecoder().decode(encoded), Charsets.UTF_8) }.getOrNull()
-            }.toSet().takeIf { node.get(key, null) != null }
+            node.get(key, null)?.let { raw ->
+                if (raw.isEmpty()) emptySet()
+                else raw.split(".").mapNotNull { encoded ->
+                    runCatching { String(Base64.getUrlDecoder().decode(encoded), Charsets.UTF_8) }.getOrNull()
+                }.toSet()
+            }
         }, { value ->
             if (value == null) node.remove(key)
             else node.put(key, value.joinToString(".") { Base64.getUrlEncoder().withoutPadding().encodeToString(it.toByteArray(Charsets.UTF_8)) })
@@ -63,12 +66,15 @@ class JavaPreferenceStore(
         serializer: (T) -> String,
         deserializer: (String) -> T?,
     ): PreferenceData<Set<T>> = data(key, defaultValue, {
-        node.get(key, null)?.split(".").orEmpty().mapNotNull { encoded ->
-            runCatching {
-                val raw = String(Base64.getUrlDecoder().decode(encoded), Charsets.UTF_8)
-                deserializer(raw)
-            }.getOrNull()
-        }?.toSet()?.takeIf { node.get(key, null) != null }
+        node.get(key, null)?.let { stored ->
+            if (stored.isEmpty()) emptySet()
+            else stored.split(".").mapNotNull { encoded ->
+                runCatching {
+                    val raw = String(Base64.getUrlDecoder().decode(encoded), Charsets.UTF_8)
+                    deserializer(raw)
+                }.getOrNull()
+            }.toSet()
+        }
     }, { value ->
         if (value == null) node.remove(key)
         else node.put(key, value.joinToString(".") {
