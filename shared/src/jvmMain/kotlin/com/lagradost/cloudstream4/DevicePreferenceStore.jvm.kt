@@ -1,16 +1,14 @@
 package com.lagradost.cloudstream4
 
 import androidx.compose.runtime.Composable
-import com.mihon.common.preference.InMemoryPreferenceStore
+import com.mihon.common.preference.JavaPreferenceStore
 
-/** As this is mostly for testing so far, we can assume we have a shared global for settings */
+/** Persistent Windows/JVM preferences shared by the desktop application. */
 internal val settings = AppSettings()
 
 @Composable
-actual fun rememberAppSettings(): AppSettings {
-    return settings
-}
+actual fun rememberAppSettings(): AppSettings = settings
 
-fun AppSettings() : AppSettings {
-    return AppSettings(preferences = InMemoryPreferenceStore())
-}
+fun AppSettings(): AppSettings = AppSettings(
+    preferences = JavaPreferenceStore(),
+)
