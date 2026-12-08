@@ -67,6 +67,29 @@ jobs:
         shell: pwsh
         run: .\gradlew.bat :desktopApp:packageReleaseExe :desktopApp:packageReleaseMsi --stacktrace
 
+      - name: Rebuild Asia2TV extension from Kotlin source for desktop JVM
+        shell: pwsh
+        run: .\gradlew.bat :desktopExtensions:packageAsia2tvDesktop --stacktrace
+
+      - name: Verify rebuilt desktop extension archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $package = "desktopExtensions/build/desktop-packages/Asia2tv-Desktop.cs3"
+          if (-not (Test-Path $package)) { throw "Desktop extension package was not produced." }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $package))
+          try {
+            $names = $zip.Entries | ForEach-Object { $_.FullName }
+            if ($names -notcontains "manifest.json") { throw "manifest.json is missing from rebuilt package." }
+            if ($names -notcontains "classes.jar") { throw "classes.jar is missing from rebuilt package." }
+            $manifestEntry = $zip.GetEntry("manifest.json")
+            $reader = [System.IO.StreamReader]::new($manifestEntry.Open())
+            try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            if ($manifest.pluginClassName -ne "com.asia2tv.Asia2tvDesktopPlugin") { throw "Unexpected desktop plugin entry point." }
+            "Verified rebuilt package: $package"
+          } finally { $zip.Dispose() }
+
       - name: Install MSI and smoke-test application startup
         shell: pwsh
         run: |
@@ -113,6 +136,7 @@ jobs:
           path: |
             desktopApp/build/compose/binaries/main-release/**/*.exe
             desktopApp/build/compose/binaries/main-release/**/*.msi
+            desktopExtensions/build/desktop-packages/*.cs3
             desktopApp/build/desktop-smoke-test.log
           if-no-files-found: warn
           retention-days: 14
