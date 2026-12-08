@@ -1,0 +1,80 @@
+name: Publish desktop Asia2TV repository
+
+on:
+  push:
+    branches:
+      - desktop-port-development
+    paths:
+      - .github/workflows/publish-desktop-asia2tv.yml
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: desktop-port-development
+          fetch-depth: 0
+      - name: Download successful desktop build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: CloudStream-Windows-installers-and-diagnostics
+          path: artifact
+          repository: downhilldom199000-a11y/cloudstream
+          run-id: 48133215241
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish package and repository index
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p desktop-repo
+          PACKAGE="$(find artifact -type f -path '*/desktopExtensions/build/desktop-packages/Asia2tv-Desktop.cs3' -print -quit)"
+          if [ -z "$PACKAGE" ]; then
+            PACKAGE="$(find artifact -type f -name 'Asia2tv-Desktop.cs3' -print -quit)"
+          fi
+          test -n "$PACKAGE"
+          cp "$PACKAGE" desktop-repo/Asia2tv-Desktop.cs3
+          SIZE="$(stat -c%s desktop-repo/Asia2tv-Desktop.cs3)"
+          HASH="$(sha256sum desktop-repo/Asia2tv-Desktop.cs3 | cut -d' ' -f1)"
+          cat > desktop-repo/plugins.json <<EOF
+          [
+            {
+              "url": "https://raw.githubusercontent.com/downhilldom199000-a11y/cloudstream/desktop-port-development/desktop-repo/Asia2tv-Desktop.cs3",
+              "status": 1,
+              "version": 5,
+              "name": "Asia2TV 2 (Desktop)",
+              "internalName": "Asia2tvDesktop",
+              "authors": ["downhilldom199000-a11y"],
+              "description": "Asia2TV provider rebuilt for the CloudStream Windows desktop JVM runtime.",
+              "fileSize": $SIZE,
+              "repositoryUrl": "https://github.com/downhilldom199000-a11y/cloudstream",
+              "language": "en",
+              "tvTypes": ["TvSeries", "Movie"],
+              "apiVersion": 1,
+              "fileHash": "sha256-$HASH",
+              "platform": "desktop",
+              "runtime": "jvm"
+            }
+          ]
+          EOF
+          cat > desktop-repo/repo.json <<'EOF'
+          {
+            "name": "CloudStream Desktop Extensions",
+            "description": "Desktop JVM extensions for the CloudStream Windows port.",
+            "manifestVersion": 1,
+            "pluginLists": [
+              "https://raw.githubusercontent.com/downhilldom199000-a11y/cloudstream/desktop-port-development/desktop-repo/plugins.json"
+            ]
+          }
+          EOF
+          python3 -m json.tool desktop-repo/plugins.json >/dev/null
+          python3 -m json.tool desktop-repo/repo.json >/dev/null
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add desktop-repo
+          git commit -m "Publish Asia2TV desktop JVM extension repository"
+          git push origin HEAD:desktop-port-development
