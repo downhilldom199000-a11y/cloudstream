@@ -3,6 +3,10 @@ package com.lagradost.cloudstream4.desktop
 import com.lagradost.cloudstream3.InternalAPI
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.plugins.BasePlugin
+import com.lagradost.cloudstream3.plugins.Plugin as AndroidPlugin
+import android.content.Context
+import com.googlecode.d2j.dex.Dex2jar
+import com.googlecode.d2j.reader.MultiDexFileReader
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream4.viewmodels.DigestPair
 import com.lagradost.cloudstream4.viewmodels.Plugin
@@ -341,22 +345,43 @@ class DesktopRepositoryManager : RepositoryManager {
         val classpath = mutableListOf<java.io.File>()
         ZipFile(file).use { zip ->
             val entries = zip.entries()
-            var hasDex = false
+            val dexFiles = mutableListOf<java.io.File>()
             while (entries.hasMoreElements()) {
                 val entry = entries.nextElement()
-                if (entry.name.endsWith(".dex", ignoreCase = true)) hasDex = true
-                if (entry.name == "classes.jar" || entry.name.startsWith("libs/") && entry.name.endsWith(".jar")) {
-                    val out = java.io.File(extracted, entry.name.substringAfterLast('/'))
+                if (entry.isDirectory) continue
+                val entryName = entry.name.substringAfterLast('/')
+                val isDex = Regex("classes(\\d*)\\.dex", RegexOption.IGNORE_CASE).matches(entryName)
+                if (isDex) {
+                    val out = java.io.File(extracted, entryName)
+                    zip.getInputStream(entry).use { input -> out.outputStream().use(input::copyTo) }
+                    dexFiles += out
+                } else if (entry.name == "classes.jar" ||
+                    entry.name.startsWith("libs/") && entry.name.endsWith(".jar", ignoreCase = true)
+                ) {
+                    val out = java.io.File(extracted, entry.name.replace('/', '_'))
                     zip.getInputStream(entry).use { input -> out.outputStream().use(input::copyTo) }
                     classpath += out
                 }
             }
-            if (classpath.isEmpty() && !hasDex) {
+
+            // CloudStream .cs3 packages contain Dalvik bytecode. Translate each DEX file
+            // to JVM bytecode before creating the isolated plugin class loader.
+            dexFiles.sortedBy { it.name }.forEach { dexFile ->
+                val jarFile = java.io.File(extracted, dexFile.nameWithoutExtension + "-jvm.jar")
+                val reader = MultiDexFileReader.open(Files.readAllBytes(dexFile.toPath()))
+                Dex2jar.from(reader).to(jarFile.toPath())
+                require(jarFile.isFile && jarFile.length() > 0L) {
+                    "Could not convert " + dexFile.name + " to JVM bytecode."
+                }
+                classpath += jarFile
+            }
+
+            if (classpath.isEmpty()) {
                 // Some JVM extension archives place .class files directly in the outer archive.
                 classpath += file
             }
             require(classpath.isNotEmpty()) {
-                "This is an Android DEX extension. Windows JVM loading is not supported for this package yet."
+                "The extension archive contains no JVM classes or supported DEX files."
             }
         }
         val loader = URLClassLoader(classpath.map { it.toURI().toURL() }.toTypedArray(), BasePlugin::class.java.classLoader)
@@ -368,7 +393,13 @@ class DesktopRepositoryManager : RepositoryManager {
             }
             val instance = pluginClass.getDeclaredConstructor().newInstance() as BasePlugin
             instance.filename = file.absolutePath
-            instance.load()
+            // Android CloudStream plugins override load(Context); pure JVM plugins
+            // continue to use the cross-platform BasePlugin.load() entry point.
+            if (instance is AndroidPlugin) {
+                instance.load(Context())
+            } else {
+                instance.load()
+            }
             loaded[file.absolutePath] = LoadedPlugin(file, instance, loader)
         } catch (error: Throwable) {
             runCatching { loader.close() }
