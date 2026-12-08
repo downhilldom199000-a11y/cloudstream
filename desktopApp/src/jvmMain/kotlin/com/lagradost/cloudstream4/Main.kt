@@ -25,6 +25,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -34,6 +36,9 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import com.lagradost.cloudstream3.InternalAPI
+import com.lagradost.cloudstream3.APIHolder
+import com.lagradost.cloudstream3.SearchResponse
+import kotlinx.coroutines.launch
 import com.lagradost.cloudstream4.desktop.DesktopRepositoryManager
 import com.lagradost.cloudstream4.theme.CloudStreamTheme
 import com.lagradost.cloudstream4.theme.CloudStreamThemeMode
@@ -105,33 +110,70 @@ private fun DesktopApplication() {
 
 @Composable
 private fun HomePage() {
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Install a compatible JVM extension from Extensions, then search its provider here.") }
+    val results = remember { mutableStateListOf<SearchResponse>() }
+    val scope = rememberCoroutineScope()
+    val providers = remember { APIHolder.apis.distinctBy { it.name }.sortedBy { it.name.lowercase() } }
+
     Column(
         modifier = Modifier.fillMaxSize().padding(28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text("CloudStream", style = MaterialTheme.typography.headlineLarge)
-        Text(
-            "Windows desktop",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Desktop runtime", style = MaterialTheme.typography.titleLarge)
-                Text("The desktop application now has its own extension repository manager and JVM plugin-loading path.")
-                Text("Add an extension repository from the Extensions page to discover compatible extensions.")
+        Text("Provider search", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Text("${providers.size} provider(s) currently registered in this desktop session.")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.weight(1f),
+                label = { Text("Search movies and shows") },
+                singleLine = true,
+            )
+            Button(
+                enabled = query.isNotBlank() && !searching && providers.isNotEmpty(),
+                onClick = {
+                    scope.launch {
+                        searching = true
+                        results.clear()
+                        status = "Searching providers…"
+                        var succeeded = 0
+                        var failed = 0
+                        providers.forEach { provider ->
+                            try {
+                                val found = provider.search(query.trim(), 1)?.items.orEmpty()
+                                results.addAll(found)
+                                succeeded++
+                            } catch (_: Throwable) {
+                                failed++
+                            }
+                        }
+                        status = "Search complete: $succeeded provider(s) responded, $failed failed, ${results.size} result(s)."
+                        searching = false
+                    }
+                },
+                modifier = Modifier.padding(top = 8.dp),
+            ) { Text(if (searching) "Searching…" else "Search") }
+        }
+        Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Results", style = MaterialTheme.typography.titleLarge)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(results) { result ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(result.name, style = MaterialTheme.typography.titleMedium)
+                        Text(result.apiName, color = MaterialTheme.colorScheme.primary)
+                        Text(listOfNotNull(result.type?.name, result.quality?.name).joinToString(" · "))
+                        Text(result.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Compatibility notice", style = MaterialTheme.typography.titleLarge)
-                Text("Android DEX extensions and extensions that require Android framework APIs cannot run directly in the Windows JVM. The desktop loader checks the package and reports unsupported formats instead of marking them as installed.")
-            }
-        }
-        Text(
-            "Streaming playback and the complete Android application interface are still under development.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
