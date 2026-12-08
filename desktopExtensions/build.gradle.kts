@@ -15,6 +15,7 @@ dependencies {
     compileOnly(libs.jackson.module.kotlin)
     compileOnly(libs.nicehttp)
     compileOnly(libs.rhino)
+    compileOnly(libs.ktor.client.java)
 }
 
 tasks.jar {
