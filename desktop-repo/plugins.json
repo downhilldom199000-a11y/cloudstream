@@ -1,0 +1,19 @@
+[
+  {
+    "url": "https://raw.githubusercontent.com/downhilldom199000-a11y/cloudstream/desktop-port-development/desktop-repo/Asia2tv-Desktop.cs3",
+    "status": 1,
+    "version": 5,
+    "name": "Asia2TV 2 (Desktop)",
+    "internalName": "Asia2tvDesktop",
+    "authors": ["downhilldom199000-a11y"],
+    "description": "Asia2TV provider rebuilt for the CloudStream Windows desktop JVM runtime.",
+    "fileSize": 38765,
+    "repositoryUrl": "https://github.com/downhilldom199000-a11y/cloudstream",
+    "language": "en",
+    "tvTypes": ["TvSeries", "Movie"],
+    "apiVersion": 1,
+    "fileHash": "sha256-e595ce0a5fb831ef86b71070ba38152aa6ceef296ad7d01a9269c17f75c97910",
+    "platform": "desktop",
+    "runtime": "jvm"
+  }
+]

@@ -1,0 +1,8 @@
+{
+  "name": "CloudStream Desktop Extensions",
+  "description": "Desktop JVM extensions for the CloudStream Windows port.",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/downhilldom199000-a11y/cloudstream/desktop-port-development/desktop-repo/plugins.json"
+  ]
+}
