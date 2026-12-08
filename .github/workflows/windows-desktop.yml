@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - windows-desktop-port
-      - desktop-port-development
     paths:
       - "desktopApp/**"
       - "shared/**"
