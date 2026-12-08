@@ -16,6 +16,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.swing)
             implementation(libs.kotlinx.collections.immutable)
             implementation(libs.kotlinx.serialization.json)
+            implementation("de.femtopedia.dex2jar:dex2jar:2.4.39")
             implementation("uk.co.caprica:vlcj:4.8.3")
             implementation(compose.desktop.currentOs) {
                 // compose.desktop.currentOs imports the wrong material 2, so we exclude it
