@@ -1,6 +1,7 @@
 package com.lagradost.cloudstream4
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +39,16 @@ import androidx.compose.ui.window.application
 import com.lagradost.cloudstream3.InternalAPI
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.MovieLoadResponse
+import com.lagradost.cloudstream3.LiveStreamLoadResponse
+import com.lagradost.cloudstream3.TvSeriesLoadResponse
+import com.lagradost.cloudstream3.AnimeLoadResponse
+import com.lagradost.cloudstream3.Episode
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import java.awt.Desktop
+import java.net.URI
 import kotlinx.coroutines.launch
 import com.lagradost.cloudstream4.desktop.DesktopRepositoryManager
 import com.lagradost.cloudstream4.theme.CloudStreamTheme
@@ -112,71 +123,205 @@ private fun DesktopApplication() {
 private fun HomePage() {
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Install a compatible JVM extension from Extensions, then search its provider here.") }
+    var detailLoading by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Install a compatible JVM extension from Extensions to enable provider search.") }
+    var selected by remember { mutableStateOf<SearchResponse?>(null) }
+    var detail by remember { mutableStateOf<LoadResponse?>(null) }
+    var detailProvider by remember { mutableStateOf<MainAPI?>(null) }
+    var extracting by remember { mutableStateOf(false) }
     val results = remember { mutableStateListOf<SearchResponse>() }
+    val streams = remember { mutableStateListOf<ExtractorLink>() }
     val scope = rememberCoroutineScope()
-    val providers = remember { APIHolder.apis.distinctBy { it.name }.sortedBy { it.name.lowercase() } }
+    val providers = APIHolder.apis.distinctBy { it.name }.sortedBy { it.name.lowercase() }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("CloudStream", style = MaterialTheme.typography.headlineLarge)
-        Text("Provider search", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-        Text("${providers.size} provider(s) currently registered in this desktop session.")
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.weight(1f),
-                label = { Text("Search movies and shows") },
-                singleLine = true,
-            )
-            Button(
-                enabled = query.isNotBlank() && !searching && providers.isNotEmpty(),
-                onClick = {
-                    scope.launch {
-                        searching = true
-                        results.clear()
-                        status = "Searching providers…"
-                        var succeeded = 0
-                        var failed = 0
-                        providers.forEach { provider ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("CloudStream", style = MaterialTheme.typography.headlineLarge)
+                Text(if (detail == null) "Search providers" else "Title details", color = MaterialTheme.colorScheme.primary)
+            }
+            if (detail != null) {
+                TextButton(onClick = {
+                    detail = null
+                    selected = null
+                    streams.clear()
+                    status = "Choose a title from search results."
+                }) { Text("Back to results") }
+            }
+        }
+
+        if (detail == null) {
+            Text("${providers.size} provider(s) loaded")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("Search movies and shows") },
+                    singleLine = true,
+                )
+                Button(
+                    enabled = query.isNotBlank() && !searching && providers.isNotEmpty(),
+                    onClick = {
+                        scope.launch {
+                            searching = true
+                            results.clear()
+                            status = "Searching providers…"
+                            var succeeded = 0
+                            var failed = 0
+                            providers.forEach { provider ->
+                                try {
+                                    results.addAll(provider.search(query.trim(), 1)?.items.orEmpty())
+                                    succeeded++
+                                } catch (_: Throwable) { failed++ }
+                            }
+                            status = "Search complete: $succeeded provider(s) responded, $failed failed, ${results.size} result(s)."
+                            searching = false
+                        }
+                    },
+                    modifier = Modifier.padding(top = 8.dp),
+                ) { Text(if (searching) "Searching…" else "Search") }
+            }
+            Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(results) { result ->
+                    Card(Modifier.fillMaxWidth().clickable(enabled = !detailLoading) {
+                        selected = result
+                        detailLoading = true
+                        detail = null
+                        streams.clear()
+                        status = "Loading title details…"
+                        scope.launch {
+                            val provider = APIHolder.getApiFromNameNull(result.apiName)
                             try {
-                                val found = provider.search(query.trim(), 1)?.items.orEmpty()
-                                results.addAll(found)
-                                succeeded++
-                            } catch (_: Throwable) {
-                                failed++
+                                val loaded = provider?.load(result.url)
+                                if (loaded == null) {
+                                    status = "The provider returned no title details."
+                                } else {
+                                    detailProvider = provider
+                                    detail = loaded
+                                    status = "Title details loaded."
+                                }
+                            } catch (error: Throwable) {
+                                status = "Could not load title: ${error.message ?: error::class.simpleName}"
+                            } finally {
+                                detailLoading = false
                             }
                         }
-                        status = "Search complete: $succeeded provider(s) responded, $failed failed, ${results.size} result(s)."
-                        searching = false
+                    }) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(result.name, style = MaterialTheme.typography.titleMedium)
+                            Text(result.apiName, color = MaterialTheme.colorScheme.primary)
+                            Text(listOfNotNull(result.type?.name, result.quality?.name).joinToString(" · "))
+                            Text(result.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
+                }
+            }
+        } else {
+            val loaded = detail!!
+            Text(loaded.name, style = MaterialTheme.typography.headlineMedium)
+            Text("${loaded.type.name} · ${loaded.year ?: "Year unknown"} · ${loaded.apiName}")
+            loaded.plot?.takeIf { it.isNotBlank() }?.let { Text(it) }
+            loaded.tags?.takeIf { it.isNotEmpty() }?.let { Text("Genres: ${it.joinToString()}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            loaded.contentRating?.let { Text("Content rating: $it") }
+            Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            val episodes: List<Episode> = when (loaded) {
+                is TvSeriesLoadResponse -> loaded.episodes
+                is AnimeLoadResponse -> loaded.episodes.values.flatten()
+                else -> emptyList()
+            }
+            val movieData = when (loaded) {
+                is MovieLoadResponse -> loaded.dataUrl
+                is LiveStreamLoadResponse -> loaded.dataUrl
+                else -> null
+            }
+
+            Button(
+                enabled = !extracting && (movieData != null || episodes.isNotEmpty()),
+                onClick = {
+                    val data = movieData ?: return@Button
+                    scope.launch { extractLinks(detailProvider, data, streams, { extracting = it }, { status = it }) }
                 },
-                modifier = Modifier.padding(top = 8.dp),
-            ) { Text(if (searching) "Searching…" else "Search") }
-        }
-        Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Results", style = MaterialTheme.typography.titleLarge)
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(results) { result ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(result.name, style = MaterialTheme.typography.titleMedium)
-                        Text(result.apiName, color = MaterialTheme.colorScheme.primary)
-                        Text(listOfNotNull(result.type?.name, result.quality?.name).joinToString(" · "))
-                        Text(result.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ) { Text(if (extracting) "Finding streams…" else "Find streams") }
+
+            if (episodes.isNotEmpty()) {
+                Text("Episodes", style = MaterialTheme.typography.titleLarge)
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(episodes) { episode ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(episode.name ?: "Episode ${episode.episode ?: ""}", style = MaterialTheme.typography.titleMedium)
+                                    Text(listOfNotNull(episode.season?.let { "Season $it" }, episode.episode?.let { "Episode $it" }).joinToString(" · "))
+                                }
+                                Button(enabled = !extracting, onClick = {
+                                    scope.launch { extractLinks(detailProvider, episode.data, streams, { extracting = it }, { status = it }) }
+                                }) { Text("Find streams") }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+
+            if (streams.isNotEmpty()) {
+                Text("Available streams", style = MaterialTheme.typography.titleLarge)
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(streams) { stream ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(stream.name, style = MaterialTheme.typography.titleMedium)
+                                Text("${stream.quality}p · ${stream.type}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stream.url, style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = {
+                                    runCatching { Desktop.getDesktop().browse(URI(stream.url)) }
+                                        .onFailure { status = "Could not open stream URL: ${it.message}" }
+                                }) { Text("Open stream in browser") }
+                            }
+                        }
                     }
                 }
             }
         }
+
+        if (detailLoading) CircularProgressIndicator()
     }
 }
 
+private suspend fun extractLinks(
+    provider: MainAPI?,
+    data: String,
+    streams: MutableList<ExtractorLink>,
+    setExtracting: (Boolean) -> Unit,
+    setStatus: (String) -> Unit,
+) {
+    if (provider == null) {
+        setStatus("The provider for this title is no longer loaded.")
+        return
+    }
+    setExtracting(true)
+    streams.clear()
+    setStatus("Extracting available streams…")
+    try {
+        val success = provider.loadLinks(
+            data,
+            false,
+            subtitleCallback = {},
+            callback = { link -> streams.add(link) },
+        )
+        setStatus(if (success && streams.isNotEmpty()) "Found ${streams.size} stream(s)." else "The provider did not return any playable streams.")
+    } catch (error: Throwable) {
+        setStatus("Stream extraction failed: ${error.message ?: error::class.simpleName}")
+    } finally {
+        setExtracting(false)
+    }
+}
 @OptIn(InternalAPI::class)
 @Composable
 private fun ExtensionsPage() {
