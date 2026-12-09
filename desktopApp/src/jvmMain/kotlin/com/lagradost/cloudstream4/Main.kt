@@ -538,7 +538,7 @@ private fun HomeCatalogCard(
             PosterThumbnail(result.posterUrl, Modifier.fillMaxWidth().height(224.dp))
             Text(result.name, style = MaterialTheme.typography.titleSmall, maxLines = 2)
             Text(provider?.name ?: section.substringBefore(" · "), color = MaterialTheme.colorScheme.primary, maxLines = 1)
-            Text(listOfNotNull(result.type?.name, result.year?.toString(), result.quality?.name).joinToString(" · "),
+            Text(listOfNotNull(result.type?.name, result.quality?.name).joinToString(" · "),
                 maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
     }
