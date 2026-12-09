@@ -552,7 +552,7 @@ private fun NetflixDesktopPlayer(
                 modifier = Modifier.fillMaxSize(),
                 factory = {
                     try {
-                        EmbeddedMediaPlayerComponent().also { player = it }
+                        EmbeddedMediaPlayerComponent(*bundledVlcArguments()).also { player = it }
                     } catch (failure: Throwable) {
                         error = "VLC/libVLC is unavailable. The current build does not bundle VLC's native engine. ${failure.message ?: failure::class.simpleName}"
                         JPanel(java.awt.BorderLayout()).apply {
@@ -589,6 +589,16 @@ private fun NetflixDesktopPlayer(
             }
             Text(formatPlayerTime(durationMs), color = Color.LightGray)
         }
+    }
+}
+
+private fun bundledVlcArguments(): Array<String> {
+    val resourcesPath = System.getProperty("compose.application.resources.dir")
+    val pluginDirectory = resourcesPath?.let { File(it, "vlc/plugins") }
+    return if (pluginDirectory?.isDirectory == true) {
+        arrayOf("--plugin-path=${pluginDirectory.absolutePath}", "--no-video-title-show")
+    } else {
+        arrayOf("--no-video-title-show")
     }
 }
 
