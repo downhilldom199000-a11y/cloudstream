@@ -41,6 +41,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.awt.SwingPanel
@@ -49,6 +51,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.ui.window.application
 import com.lagradost.cloudstream3.InternalAPI
 import com.lagradost.cloudstream3.APIHolder
@@ -61,6 +65,7 @@ import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.AnimeLoadResponse
 import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.metaproviders.TmdbProvider
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import java.awt.Desktop
 import java.net.URI
@@ -74,6 +79,10 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import com.lagradost.cloudstream4.desktop.DesktopRepositoryManager
 import com.lagradost.cloudstream4.theme.CloudStreamTheme
 import com.lagradost.cloudstream4.theme.CloudStreamThemeMode
@@ -165,7 +174,8 @@ private fun HomePage() {
     var detailProvider by remember { mutableStateOf<MainAPI?>(null) }
     var extracting by remember { mutableStateOf(false) }
     val results = remember { mutableStateListOf<SearchResponse>() }
-    val homeRows = remember { mutableStateListOf<Pair<String, SearchResponse>>() }
+    val homeRows = remember { mutableStateListOf<Triple<String, SearchResponse, MainAPI>>() }
+    val tmdbProvider = remember { object : TmdbProvider() { override val useMetaLoadResponse = true } }
     val streams = remember { mutableStateListOf<ExtractorLink>() }
     val scope = rememberCoroutineScope()
     val providers = APIHolder.apis.distinctBy { it.name }.sortedBy { it.name.lowercase() }
@@ -177,29 +187,35 @@ private fun HomePage() {
         }
     }
 
-    LaunchedEffect(selectedProvider?.name) {
+    LaunchedEffect(providers.map { it.name }) {
         homeRows.clear()
         homeError = null
-        val provider = selectedProvider ?: return@LaunchedEffect
         homeLoading = true
+        var failures = 0
         try {
-            if (!provider.hasMainPage || provider.mainPage.isEmpty()) {
-                homeError = "This provider does not publish a home catalogue."
-            } else {
-                var failures = 0
-                provider.mainPage.filter { it.name.isNotBlank() }.forEach { page ->
-                    try {
-                        val response = provider.getMainPage(1, MainPageRequest(page.name, page.data, page.horizontalImages))
-                        response?.items.orEmpty().forEach { row ->
-                            row.list.forEach { item -> homeRows.add("${provider.name} · ${row.name}" to item) }
-                        }
-                    } catch (_: Throwable) {
-                        failures++
+            val providerRows = coroutineScope {
+                providers.filter { it.hasMainPage && it.mainPage.isNotEmpty() }.map { provider ->
+                    async {
+                        runCatching {
+                            provider.mainPage.filter { it.name.isNotBlank() }.flatMap { page ->
+                                provider.getMainPage(1, MainPageRequest(page.name, page.data, page.horizontalImages))
+                                    ?.items.orEmpty().flatMap { row ->
+                                        row.list.map { item -> Triple("${provider.name} · ${row.name}", item, provider) }
+                                    }
+                            }
+                        }.onFailure { failures++ }.getOrDefault(emptyList())
                     }
-                }
-                if (homeRows.isEmpty()) {
-                    homeError = if (failures > 0) "The provider's home catalogue could not be loaded." else "No suggestions were returned by this provider."
-                }
+                }.awaitAll().flatten()
+            }
+            homeRows.addAll(providerRows.distinctBy { it.second.url })
+            runCatching {
+                tmdbProvider.getMainPage(1, MainPageRequest("Discover", "", true)).items.orEmpty()
+                    .flatMap { row -> row.list.map { item -> Triple("TMDB · ${row.name}", item, tmdbProvider) } }
+            }.onSuccess { rows ->
+                homeRows.addAll(rows.filterNot { candidate -> homeRows.any { it.second.url == candidate.second.url } })
+            }.onFailure { failures++ }
+            if (homeRows.isEmpty()) {
+                homeError = if (failures > 0) "Recommendations could not be loaded. Check your connection and installed providers." else "No recommendations are available yet."
             }
         } finally {
             homeLoading = false
@@ -280,22 +296,23 @@ private fun HomePage() {
                     item { Text(homeError ?: "No home suggestions available.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 if (query.isBlank() && homeRows.isNotEmpty()) {
-                    item { Text("Home · ${selectedProvider?.name ?: "Provider"}", style = MaterialTheme.typography.headlineMedium) }
+                    item { Text("Recommended for you", style = MaterialTheme.typography.headlineMedium) }
                     homeRows.groupBy { it.first }.forEach { (section, entries) ->
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(section.substringAfter(" · "), style = MaterialTheme.typography.titleLarge)
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    items(entries, key = { it.second.url }) { (_, result) ->
-                                        HomeCatalogCard(result = result, section = section, provider = selectedProvider, enabled = !detailLoading) {
+                                    items(entries, key = { it.second.url }) { entry ->
+                                        val result = entry.second
+                                        val sourceProvider = entry.third
+                                        HomeCatalogCard(result = result, section = section, provider = sourceProvider, enabled = !detailLoading) {
                                             selected = result
                                             detailLoading = true
                                             scope.launch {
-                                                val provider = selectedProvider
                                                 try {
-                                                    val loaded = provider?.load(result.url)
-                                                    if (loaded != null) { detailProvider = provider; detail = loaded; status = "Title details loaded." }
-                                                    else status = "The provider returned no title details."
+                                                    val loaded = sourceProvider.load(result.url)
+                                                    if (loaded != null) { detailProvider = sourceProvider; detail = loaded; status = "Title details loaded." }
+                                                    else status = "The metadata/source provider returned no title details."
                                                 } catch (error: Throwable) { status = "Could not load title: ${error.message ?: error::class.simpleName}" }
                                                 finally { detailLoading = false }
                                             }
@@ -406,14 +423,21 @@ private fun HomePage() {
             // Stream selection stays automatic: the highest available quality is selected
             // unless the user chooses a quality cap in Settings.
             playingUrl?.let { url ->
-                Dialog(
-                    onDismissRequest = { playingUrl = null },
-                    properties = DialogProperties(usePlatformDefaultWidth = false),
+                val playerWindowState = rememberWindowState(placement = WindowPlacement.Fullscreen)
+                Window(
+                    onCloseRequest = { playingUrl = null },
+                    title = loaded.name,
+                    state = playerWindowState,
+                    undecorated = true,
+                    resizable = true,
                 ) {
                     NetflixDesktopPlayer(
                         url = url,
                         title = loaded.name,
                         onClose = { playingUrl = null },
+                        onToggleFullscreen = {
+                            playerWindowState.placement = if (playerWindowState.placement == WindowPlacement.Fullscreen) WindowPlacement.Floating else WindowPlacement.Fullscreen
+                        },
                         onOpenExternally = {
                             runCatching { Desktop.getDesktop().browse(URI(url)) }
                                 .onFailure { status = "Could not open stream URL: ${it.message}" }
@@ -436,24 +460,13 @@ private fun HomeCatalogCard(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    var description by remember(result.url) { mutableStateOf<String?>(null) }
-    var descriptionLoading by remember(result.url) { mutableStateOf(true) }
-    LaunchedEffect(result.url, provider?.name) {
-        descriptionLoading = true
-        description = runCatching { provider?.load(result.url)?.plot?.takeIf { it.isNotBlank() } }.getOrNull()
-        descriptionLoading = false
-    }
-    Card(Modifier.width(190.dp).clickable(enabled = enabled, onClick = onClick)) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            PosterThumbnail(result.posterUrl, Modifier.fillMaxWidth().height(220.dp))
+    Card(Modifier.width(176.dp).clickable(enabled = enabled, onClick = onClick)) {
+        Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            PosterThumbnail(result.posterUrl, Modifier.fillMaxWidth().height(224.dp))
             Text(result.name, style = MaterialTheme.typography.titleSmall, maxLines = 2)
-            Text(section.substringAfter(" · "), color = MaterialTheme.colorScheme.primary, maxLines = 1)
-            Text(
-                description ?: if (descriptionLoading) "Loading description…" else "No description supplied.",
-                maxLines = 3,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Text(provider?.name ?: section.substringBefore(" · "), color = MaterialTheme.colorScheme.primary, maxLines = 1)
+            Text(listOfNotNull(result.type?.name, result.year?.toString(), result.quality?.name).joinToString(" · "),
+                maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -496,6 +509,7 @@ private fun NetflixDesktopPlayer(
     url: String,
     title: String,
     onClose: () -> Unit,
+    onToggleFullscreen: () -> Unit,
     onOpenExternally: () -> Unit,
 ) {
     val player = rememberMediampPlayer()
@@ -506,6 +520,14 @@ private fun NetflixDesktopPlayer(
     var seekValue by remember { mutableStateOf(0f) }
     var isSeeking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var controlsVisible by remember { mutableStateOf(true) }
+
+    LaunchedEffect(controlsVisible, isSeeking) {
+        if (controlsVisible && !isSeeking) {
+            delay(3500)
+            controlsVisible = false
+        }
+    }
 
     DisposableEffect(player) {
         onDispose { player.close() }
@@ -526,10 +548,23 @@ private fun NetflixDesktopPlayer(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF080808))) {
+    Box(
+        Modifier.fillMaxSize()
+            .background(Color(0xFF080808))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type == PointerEventType.Move || event.type == PointerEventType.Enter) {
+                            controlsVisible = true
+                        }
+                    }
+                }
+            }
+    ) {
         MediampPlayerSurface(player, Modifier.fillMaxSize())
 
-        Column(Modifier.fillMaxSize()) {
+        if (controlsVisible) Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().background(Color(0xB8000000)).padding(horizontal = 24.dp, vertical = 18.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -538,7 +573,10 @@ private fun NetflixDesktopPlayer(
                     Text("CLOUDSTREAM", color = Color(0xFFE50914), style = MaterialTheme.typography.labelLarge)
                     Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 1)
                 }
-                TextButton(onClick = onClose) { Text("✕  Close", color = Color.White) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onToggleFullscreen) { Text("⛶  Fullscreen", color = Color.White) }
+                    TextButton(onClick = onClose) { Text("✕  Close", color = Color.White) }
+                }
             }
 
             Spacer(Modifier.weight(1f))
