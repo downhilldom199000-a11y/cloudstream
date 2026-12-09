@@ -61,6 +61,7 @@ import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import java.awt.Desktop
+import java.io.File
 import java.net.URI
 import java.net.URL
 import java.util.prefs.Preferences
@@ -87,7 +88,9 @@ import com.lagradost.cloudstream4.generated.resources.default_icon
 
 private enum class DesktopPage { Home, Extensions, Settings }
 
-fun main() = application {
+fun main() {
+    configureBundledVlc()
+    application {
     Window(
         onCloseRequest = ::exitApplication,
         title = stringResource(Res.string.app_name),
@@ -96,6 +99,20 @@ fun main() = application {
     ) {
         CloudStreamTheme(mode = CloudStreamThemeMode.Dark) {
             DesktopApplication()
+        }
+    }
+    }
+}
+
+private fun configureBundledVlc() {
+    val resourcesPath = System.getProperty("compose.application.resources.dir") ?: return
+    val vlcDirectory = File(resourcesPath, "vlc")
+    if (vlcDirectory.isDirectory && File(vlcDirectory, "libvlc.dll").isFile) {
+        // Set this before VLCJ/JNA initializes so the bundled native engine is discoverable.
+        System.setProperty("jna.library.path", vlcDirectory.absolutePath)
+        System.setProperty("VLC_PLUGIN_PATH", File(vlcDirectory, "plugins").absolutePath)
+        runCatching {
+            com.sun.jna.NativeLibrary.addSearchPath("libvlc", vlcDirectory.absolutePath)
         }
     }
 }
