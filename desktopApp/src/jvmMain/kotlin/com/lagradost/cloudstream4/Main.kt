@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -62,7 +63,6 @@ import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import java.awt.Desktop
-import java.io.File
 import java.net.URI
 import java.net.URL
 import java.util.prefs.Preferences
@@ -73,7 +73,6 @@ import javax.swing.ImageIcon
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
-import uk.co.caprica.vlcj.player.component.EmbeddedMediaPlayerComponent
 import kotlinx.coroutines.launch
 import com.lagradost.cloudstream4.desktop.DesktopRepositoryManager
 import com.lagradost.cloudstream4.theme.CloudStreamTheme
@@ -86,11 +85,14 @@ import org.jetbrains.compose.resources.stringResource
 import com.lagradost.cloudstream4.generated.resources.Res
 import com.lagradost.cloudstream4.generated.resources.app_name
 import com.lagradost.cloudstream4.generated.resources.default_icon
+import org.openani.mediamp.MediaStatus
+import org.openani.mediamp.playUri
+import org.openani.mediamp.compose.MediampPlayerSurface
+import org.openani.mediamp.compose.rememberMediampPlayer
 
 private enum class DesktopPage { Home, Extensions, Settings }
 
 fun main() {
-    configureBundledVlc()
     application {
     Window(
         onCloseRequest = ::exitApplication,
@@ -102,19 +104,6 @@ fun main() {
             DesktopApplication()
         }
     }
-    }
-}
-
-private fun configureBundledVlc() {
-    val resourcesPath = System.getProperty("compose.application.resources.dir") ?: return
-    val vlcDirectory = File(resourcesPath, "vlc")
-    if (vlcDirectory.isDirectory && File(vlcDirectory, "libvlc.dll").isFile) {
-        // Set this before VLCJ/JNA initializes so the bundled native engine is discoverable.
-        System.setProperty("jna.library.path", vlcDirectory.absolutePath)
-        System.setProperty("VLC_PLUGIN_PATH", File(vlcDirectory, "plugins").absolutePath)
-        runCatching {
-            com.sun.jna.NativeLibrary.addSearchPath("libvlc", vlcDirectory.absolutePath)
-        }
     }
 }
 
@@ -291,19 +280,28 @@ private fun HomePage() {
                     item { Text(homeError ?: "No home suggestions available.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 if (query.isBlank() && homeRows.isNotEmpty()) {
-                    item { Text("Home · ${selectedProvider?.name ?: "Provider"}", style = MaterialTheme.typography.titleLarge) }
-                    items(homeRows) { (section, result) ->
-                        HomeCatalogCard(result = result, section = section, provider = selectedProvider, enabled = !detailLoading) {
-                            selected = result
-                            detailLoading = true
-                            scope.launch {
-                                val provider = selectedProvider
-                                try {
-                                    val loaded = provider?.load(result.url)
-                                    if (loaded != null) { detailProvider = provider; detail = loaded; status = "Title details loaded." }
-                                    else status = "The provider returned no title details."
-                                } catch (error: Throwable) { status = "Could not load title: ${error.message ?: error::class.simpleName}" }
-                                finally { detailLoading = false }
+                    item { Text("Home · ${selectedProvider?.name ?: "Provider"}", style = MaterialTheme.typography.headlineMedium) }
+                    homeRows.groupBy { it.first }.forEach { (section, entries) ->
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(section.substringAfter(" · "), style = MaterialTheme.typography.titleLarge)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    items(entries, key = { it.second.url }) { (_, result) ->
+                                        HomeCatalogCard(result = result, section = section, provider = selectedProvider, enabled = !detailLoading) {
+                                            selected = result
+                                            detailLoading = true
+                                            scope.launch {
+                                                val provider = selectedProvider
+                                                try {
+                                                    val loaded = provider?.load(result.url)
+                                                    if (loaded != null) { detailProvider = provider; detail = loaded; status = "Title details loaded." }
+                                                    else status = "The provider returned no title details."
+                                                } catch (error: Throwable) { status = "Could not load title: ${error.message ?: error::class.simpleName}" }
+                                                finally { detailLoading = false }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -445,20 +443,17 @@ private fun HomeCatalogCard(
         description = runCatching { provider?.load(result.url)?.plot?.takeIf { it.isNotBlank() } }.getOrNull()
         descriptionLoading = false
     }
-    Card(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick)) {
-        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            PosterThumbnail(result.posterUrl, Modifier.width(104.dp).height(150.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(result.name, style = MaterialTheme.typography.titleMedium)
-                Text(section, color = MaterialTheme.colorScheme.primary)
-                Text(listOfNotNull(result.type?.name, result.quality?.name).joinToString(" · "),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    description ?: if (descriptionLoading) "Loading description…" else "No description supplied by this provider.",
-                    maxLines = 4,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    Card(Modifier.width(190.dp).clickable(enabled = enabled, onClick = onClick)) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            PosterThumbnail(result.posterUrl, Modifier.fillMaxWidth().height(220.dp))
+            Text(result.name, style = MaterialTheme.typography.titleSmall, maxLines = 2)
+            Text(section.substringAfter(" · "), color = MaterialTheme.colorScheme.primary, maxLines = 1)
+            Text(
+                description ?: if (descriptionLoading) "Loading description…" else "No description supplied.",
+                maxLines = 3,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }
@@ -503,103 +498,105 @@ private fun NetflixDesktopPlayer(
     onClose: () -> Unit,
     onOpenExternally: () -> Unit,
 ) {
-    var player by remember { mutableStateOf<EmbeddedMediaPlayerComponent?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var isPlaying by remember { mutableStateOf(true) }
-    var positionMs by remember { mutableStateOf(0L) }
-    var durationMs by remember { mutableStateOf(0L) }
+    val player = rememberMediampPlayer()
+    val state by player.state.collectAsState()
+    val positionMs by player.currentPositionMillis.collectAsState()
+    val mediaProperties by player.mediaProperties.collectAsState()
+    val durationMs = mediaProperties?.durationMillis ?: 0L
     var seekValue by remember { mutableStateOf(0f) }
+    var isSeeking by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            runCatching { player?.mediaPlayer()?.controls()?.stop() }
-            runCatching { player?.release() }
-            player = null
+    DisposableEffect(player) {
+        onDispose { player.close() }
+    }
+
+    LaunchedEffect(url) {
+        error = null
+        try {
+            player.playUri(url, playWhenReady = true)
+        } catch (failure: Throwable) {
+            error = failure.message ?: failure::class.simpleName ?: "Unknown playback error"
         }
     }
-    LaunchedEffect(player, url) {
-        player?.let { active ->
-            runCatching { active.mediaPlayer().media().play(url) }
-                .onFailure { error = "Playback failed: ${it.message ?: it::class.simpleName}" }
+
+    LaunchedEffect(positionMs, durationMs, isSeeking) {
+        if (!isSeeking && durationMs > 0L) {
+            seekValue = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
         }
     }
-    LaunchedEffect(player) {
-        while (true) {
-            player?.let { active ->
-                runCatching {
-                    val status = active.mediaPlayer().status()
-                    durationMs = status.length().coerceAtLeast(0L)
-                    positionMs = status.time().coerceAtLeast(0L)
-                    if (durationMs > 0L) seekValue = (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+
+    Box(Modifier.fillMaxSize().background(Color(0xFF080808))) {
+        MediampPlayerSurface(player, Modifier.fillMaxSize())
+
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().background(Color(0xB8000000)).padding(horizontal = 24.dp, vertical = 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("CLOUDSTREAM", color = Color(0xFFE50914), style = MaterialTheme.typography.labelLarge)
+                    Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 1)
                 }
+                TextButton(onClick = onClose) { Text("✕  Close", color = Color.White) }
             }
-            kotlinx.coroutines.delay(500)
-        }
-    }
 
-    Column(
-        Modifier.fillMaxSize().background(Color(0xFF080808)).padding(horizontal = 24.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("CLOUDSTREAM", color = Color(0xFFE50914), style = MaterialTheme.typography.labelLarge)
-                Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge)
-            }
-            TextButton(onClick = onClose) { Text("✕  Close", color = Color.White) }
-        }
-        Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black)) {
-            SwingPanel(
-                modifier = Modifier.fillMaxSize(),
-                factory = {
-                    try {
-                        EmbeddedMediaPlayerComponent(*bundledVlcArguments()).also { player = it }
-                    } catch (failure: Throwable) {
-                        error = "VLC/libVLC is unavailable. The current build does not bundle VLC's native engine. ${failure.message ?: failure::class.simpleName}"
-                        JPanel(java.awt.BorderLayout()).apply {
-                            background = java.awt.Color.BLACK
-                            add(JLabel("VIDEO ENGINE UNAVAILABLE", JLabel.CENTER).apply { foreground = java.awt.Color.WHITE }, java.awt.BorderLayout.CENTER)
+            Spacer(Modifier.weight(1f))
+
+            Column(
+                Modifier.fillMaxWidth().background(Color(0xCC080808)).padding(horizontal = 24.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Slider(
+                    value = seekValue,
+                    onValueChange = {
+                        seekValue = it
+                        isSeeking = true
+                    },
+                    onValueChangeFinished = {
+                        if (durationMs > 0L) player.seekTo((durationMs * seekValue).toLong())
+                        isSeeking = false
+                    },
+                    enabled = durationMs > 0L,
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(formatDesktopPlayerTime(positionMs), color = Color.LightGray)
+                        TextButton(onClick = { player.skip(-10_000L) }) { Text("−10s", color = Color.White) }
+                        Button(onClick = {
+                            if (state.playWhenReady) player.pause() else player.play()
+                        }) {
+                            Text(if (state.playWhenReady) "Pause" else "Play")
                         }
+                        TextButton(onClick = { player.skip(30_000L) }) { Text("+30s", color = Color.White) }
                     }
-                },
-                update = {},
-            )
-            if (error != null) {
-                Text(error!!, color = Color.White, modifier = Modifier.align(androidx.compose.ui.Alignment.Center).padding(24.dp))
-            }
-        }
-        Slider(
-            value = seekValue,
-            onValueChange = { seekValue = it },
-            onValueChangeFinished = {
-                if (durationMs > 0L) runCatching {
-                    player?.mediaPlayer()?.controls()?.setTime((durationMs * seekValue).toLong())
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(formatDesktopPlayerTime(durationMs), color = Color.LightGray)
+                        TextButton(onClick = onOpenExternally) { Text("Open externally", color = Color.White) }
+                    }
                 }
-            },
-            enabled = player != null && durationMs > 0L,
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(formatDesktopPlayerTime(positionMs), color = Color.LightGray)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(enabled = player != null, onClick = {
-                    if (isPlaying) player?.mediaPlayer()?.controls()?.pause()
-                    else player?.mediaPlayer()?.controls()?.play()
-                    isPlaying = !isPlaying
-                }) { Text(if (isPlaying) "Pause" else "Resume") }
-                TextButton(onClick = onOpenExternally) { Text("Open externally", color = Color.White) }
             }
-            Text(formatDesktopPlayerTime(durationMs), color = Color.LightGray)
         }
-    }
-}
 
-private fun bundledVlcArguments(): Array<String> {
-    val resourcesPath = System.getProperty("compose.application.resources.dir")
-    val pluginDirectory = resourcesPath?.let { File(it, "vlc/plugins") }
-    return if (pluginDirectory?.isDirectory == true) {
-        arrayOf("--plugin-path=${pluginDirectory.absolutePath}", "--no-video-title-show")
-    } else {
-        arrayOf("--no-video-title-show")
+        if (state.mediaStatus == MediaStatus.Opening || state.isBuffering) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(androidx.compose.ui.Alignment.Center),
+                color = Color.White,
+            )
+        }
+
+        val playerError = (state.mediaStatus as? MediaStatus.Error)?.error?.toString()
+        (error ?: playerError)?.let { message ->
+            Text(
+                "Playback failed: $message",
+                color = Color.White,
+                modifier = Modifier.align(androidx.compose.ui.Alignment.Center).padding(28.dp),
+            )
+        }
     }
 }
 
