@@ -23,6 +23,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
@@ -578,7 +579,7 @@ private fun NetflixDesktopPlayer(
             enabled = player != null && durationMs > 0L,
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(formatPlayerTime(positionMs), color = Color.LightGray)
+            Text(formatDesktopPlayerTime(positionMs), color = Color.LightGray)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(enabled = player != null, onClick = {
                     if (isPlaying) player?.mediaPlayer()?.controls()?.pause()
@@ -587,7 +588,7 @@ private fun NetflixDesktopPlayer(
                 }) { Text(if (isPlaying) "Pause" else "Resume") }
                 TextButton(onClick = onOpenExternally) { Text("Open externally", color = Color.White) }
             }
-            Text(formatPlayerTime(durationMs), color = Color.LightGray)
+            Text(formatDesktopPlayerTime(durationMs), color = Color.LightGray)
         }
     }
 }
@@ -846,4 +847,13 @@ private fun SettingsPage() {
             Text("Save download folder")
         }
     }
+}
+
+private fun formatDesktopPlayerTime(milliseconds: Long): String {
+    val totalSeconds = (milliseconds.coerceAtLeast(0L) / 1000L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds)
+    else "%d:%02d".format(minutes, seconds)
 }
