@@ -17,7 +17,10 @@ kotlin {
             implementation(libs.kotlinx.collections.immutable)
             implementation(libs.kotlinx.serialization.json)
             implementation("de.femtopedia.dex2jar:dex2jar:2.4.39")
-            implementation("uk.co.caprica:vlcj:4.8.3")
+            implementation("org.openani.mediamp:mediamp-all:0.5.3")
+            // Windows-only native playback runtime: MPV + FFmpeg, loaded from bundled runtime jars.
+            runtimeOnly("org.openani.mediamp:mediamp-mpv-runtime-windows-x64:0.5.3")
+            runtimeOnly("org.openani.mediamp:mediamp-ffmpeg-runtime-windows-x64:0.5.3")
             implementation(compose.desktop.currentOs) {
                 // compose.desktop.currentOs imports the wrong material 2, so we exclude it
                 exclude(group = "org.jetbrains.compose.material", module = "material")
@@ -53,7 +56,7 @@ compose.desktop {
             // This fork targets Windows desktop only. Keep Android builds in :app unchanged.
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "CloudStream"
-            packageVersion = "1.0.1"
+            packageVersion = "1.0.2"
 
             // Bundle the official Windows VLC runtime alongside the application.
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
