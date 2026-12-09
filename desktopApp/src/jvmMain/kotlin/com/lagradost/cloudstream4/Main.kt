@@ -175,6 +175,8 @@ private fun HomePage() {
     var extracting by remember { mutableStateOf(false) }
     val results = remember { mutableStateListOf<SearchResponse>() }
     val homeRows = remember { mutableStateListOf<Triple<String, SearchResponse, MainAPI>>() }
+    val sourceMatches = remember { mutableStateListOf<Pair<MainAPI, SearchResponse>>() }
+    var findingSources by remember { mutableStateOf(false) }
     val tmdbProvider = remember { object : TmdbProvider() { override val useMetaLoadResponse = true } }
     val streams = remember { mutableStateListOf<ExtractorLink>() }
     val scope = rememberCoroutineScope()
@@ -228,8 +230,9 @@ private fun HomePage() {
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("CloudStream", style = MaterialTheme.typography.headlineLarge)
-                Text(if (detail == null) "Browse a provider catalogue" else "Title details", color = MaterialTheme.colorScheme.primary)
+                Text("CLOUDSTREAM  /  DISCOVER", style = MaterialTheme.typography.labelLarge, color = Color(0xFFE50914))
+                Text(if (detail == null) "Discover something to watch" else detail?.name ?: "Title details", style = MaterialTheme.typography.headlineLarge)
+                Text("Movies, series and anime from your installed sources", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (detail != null && playingUrl == null) {
                 TextButton(onClick = {
@@ -296,6 +299,36 @@ private fun HomePage() {
                     item { Text(homeError ?: "No home suggestions available.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 if (query.isBlank() && homeRows.isNotEmpty()) {
+                    item {
+                        val featured = homeRows.first()
+                        Card(Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                                PosterThumbnail(featured.second.posterUrl, Modifier.width(148.dp).height(208.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    Text("FEATURED  ·  ${featured.third.name.uppercase()}", color = Color(0xFFE50914), style = MaterialTheme.typography.labelLarge)
+                                    Text(featured.second.name, style = MaterialTheme.typography.headlineMedium, maxLines = 2)
+                                    Text("Discover this title and find a playable source from your installed providers.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Button(enabled = !detailLoading, onClick = {
+                                        selected = featured.second
+                                        detailLoading = true
+                                        scope.launch {
+                                            try {
+                                                val loaded = featured.third.load(featured.second.url)
+                                                if (loaded != null) {
+                                                    detailProvider = featured.third
+                                                    detail = loaded
+                                                    sourceMatches.clear()
+                                                    status = "Title details loaded."
+                                                } else status = "No title details were returned."
+                                            } catch (error: Throwable) {
+                                                status = "Could not load title: ${error.message ?: error::class.simpleName}"
+                                            } finally { detailLoading = false }
+                                        }
+                                    }) { Text("More information") }
+                                }
+                            }
+                        }
+                    }
                     item { Text("Recommended for you", style = MaterialTheme.typography.headlineMedium) }
                     homeRows.groupBy { it.first }.forEach { (section, entries) ->
                         item {
@@ -372,6 +405,46 @@ private fun HomePage() {
                     loaded.contentRating?.let { Text("Content rating: $it") }
                 }
             }
+            if (detailProvider is TmdbProvider) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = !findingSources, onClick = {
+                        scope.launch {
+                            findingSources = true
+                            sourceMatches.clear()
+                            val found = coroutineScope {
+                                providers.filterNot { it is TmdbProvider }.map { source ->
+                                    async {
+                                        runCatching {
+                                            source.search(loaded.name, 1)?.items.orEmpty().map { result -> source to result }
+                                        }.getOrDefault(emptyList())
+                                    }
+                                }.awaitAll().flatten()
+                            }
+                            sourceMatches.addAll(found.distinctBy { it.second.url }.take(30))
+                            findingSources = false
+                        }
+                    }) { Text(if (findingSources) "Searching installed providers…" else "Find playable sources") }
+                    sourceMatches.forEach { (source, result) ->
+                        TextButton(enabled = !detailLoading, onClick = {
+                            detailLoading = true
+                            scope.launch {
+                                try {
+                                    val sourceDetail = source.load(result.url)
+                                    if (sourceDetail != null) {
+                                        detailProvider = source
+                                        detail = sourceDetail
+                                        sourceMatches.clear()
+                                        status = "Opened source match from ${source.name}."
+                                    }
+                                } catch (error: Throwable) {
+                                    status = "Could not open source match: ${error.message ?: error::class.simpleName}"
+                                } finally { detailLoading = false }
+                            }
+                        }) { Text("${result.name}  ·  ${source.name}") }
+                    }
+                }
+            }
+
             Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             val episodes: List<Episode> = when (loaded) {
