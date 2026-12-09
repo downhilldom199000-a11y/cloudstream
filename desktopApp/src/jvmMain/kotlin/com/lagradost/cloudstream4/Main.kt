@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,6 +23,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
@@ -52,6 +56,15 @@ import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import java.awt.Desktop
 import java.net.URI
+import java.net.URL
+import java.awt.Dimension
+import java.awt.Image
+import javax.imageio.ImageIO
+import javax.swing.ImageIcon
+import javax.swing.JLabel
+import javax.swing.JPanel
+import javax.swing.SwingUtilities
+import uk.co.caprica.vlcj.player.component.EmbeddedMediaPlayerComponent
 import kotlinx.coroutines.launch
 import com.lagradost.cloudstream4.desktop.DesktopRepositoryManager
 import com.lagradost.cloudstream4.theme.CloudStreamTheme
@@ -65,7 +78,7 @@ import com.lagradost.cloudstream4.generated.resources.Res
 import com.lagradost.cloudstream4.generated.resources.app_name
 import com.lagradost.cloudstream4.generated.resources.default_icon
 
-private enum class DesktopPage { Home, Player, Extensions, Settings }
+private enum class DesktopPage { Home, Extensions, Settings }
 
 fun main() = application {
     Window(
@@ -83,7 +96,6 @@ fun main() = application {
 @Composable
 private fun DesktopApplication() {
     var page by remember { mutableStateOf(DesktopPage.Home) }
-    var playerUrl by remember { mutableStateOf<String?>(null) }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
@@ -95,12 +107,6 @@ private fun DesktopApplication() {
                     onClick = { page = DesktopPage.Home },
                     icon = { Text("⌂") },
                     label = { Text("Home") },
-                )
-                NavigationRailItem(
-                    selected = page == DesktopPage.Player,
-                    onClick = { page = DesktopPage.Player },
-                    icon = { Text("▶") },
-                    label = { Text("Player") },
                 )
                 NavigationRailItem(
                     selected = page == DesktopPage.Extensions,
@@ -120,8 +126,7 @@ private fun DesktopApplication() {
                 color = MaterialTheme.colorScheme.background,
             ) {
                 when (page) {
-                    DesktopPage.Home -> HomePage(onPlayStream = { url -> playerUrl = url; page = DesktopPage.Player })
-                    DesktopPage.Player -> DesktopPlayerPage(url = playerUrl)
+                    DesktopPage.Home -> HomePage()
                     DesktopPage.Extensions -> ExtensionsPage()
                     DesktopPage.Settings -> SettingsPage()
                 }
@@ -131,8 +136,11 @@ private fun DesktopApplication() {
 }
 
 @Composable
-private fun HomePage(onPlayStream: (String) -> Unit) {
+private fun HomePage() {
     var query by remember { mutableStateOf("") }
+    var selectedProviderName by remember { mutableStateOf<String?>(null) }
+    var providerMenuExpanded by remember { mutableStateOf(false) }
+    var playingUrl by remember { mutableStateOf<String?>(null) }
     var searching by remember { mutableStateOf(false) }
     var detailLoading by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Install a compatible JVM extension from Extensions to enable provider search.") }
@@ -145,19 +153,23 @@ private fun HomePage(onPlayStream: (String) -> Unit) {
     val streams = remember { mutableStateListOf<ExtractorLink>() }
     val scope = rememberCoroutineScope()
     val providers = APIHolder.apis.distinctBy { it.name }.sortedBy { it.name.lowercase() }
+    val selectedProvider = providers.firstOrNull { it.name == selectedProviderName } ?: providers.firstOrNull()
 
-    LaunchedEffect(providers) {
+    LaunchedEffect(providers.map { it.name }) {
+        if (selectedProviderName == null || providers.none { it.name == selectedProviderName }) {
+            selectedProviderName = providers.firstOrNull()?.name
+        }
+    }
+
+    LaunchedEffect(selectedProvider?.name) {
         homeRows.clear()
-        providers.filter { it.hasMainPage }.forEach { provider ->
-            provider.mainPage.filter { it.name.isNotBlank() }.forEach { page ->
-                runCatching {
-                    val response = provider.getMainPage(
-                        1,
-                        MainPageRequest(page.name, page.data, page.horizontalImages),
-                    )
-                    response?.items.orEmpty().forEach { row ->
-                        row.list.forEach { item -> homeRows.add("${provider.name} · ${row.name}" to item) }
-                    }
+        val provider = selectedProvider ?: return@LaunchedEffect
+        if (!provider.hasMainPage) return@LaunchedEffect
+        provider.mainPage.filter { it.name.isNotBlank() }.forEach { page ->
+            runCatching {
+                val response = provider.getMainPage(1, MainPageRequest(page.name, page.data, page.horizontalImages))
+                response?.items.orEmpty().forEach { row ->
+                    row.list.forEach { item -> homeRows.add("${provider.name} · ${row.name}" to item) }
                 }
             }
         }
@@ -170,7 +182,7 @@ private fun HomePage(onPlayStream: (String) -> Unit) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("CloudStream", style = MaterialTheme.typography.headlineLarge)
-                Text(if (detail == null) "Search providers" else "Title details", color = MaterialTheme.colorScheme.primary)
+                Text(if (detail == null) "Browse a provider catalogue" else "Title details", color = MaterialTheme.colorScheme.primary)
             }
             if (detail != null) {
                 TextButton(onClick = {
@@ -183,7 +195,21 @@ private fun HomePage(onPlayStream: (String) -> Unit) {
         }
 
         if (detail == null) {
-            Text("${providers.size} provider(s) loaded")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { providerMenuExpanded = true }, enabled = providers.isNotEmpty()) {
+                    Text(selectedProvider?.name ?: "Choose provider")
+                }
+                DropdownMenu(expanded = providerMenuExpanded, onDismissRequest = { providerMenuExpanded = false }) {
+                    providers.forEach { provider ->
+                        DropdownMenuItem(text = { Text(provider.name) }, onClick = {
+                            selectedProviderName = provider.name
+                            providerMenuExpanded = false
+                            results.clear()
+                        })
+                    }
+                }
+                Text("${providers.size} provider(s) installed", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = query,
@@ -199,15 +225,13 @@ private fun HomePage(onPlayStream: (String) -> Unit) {
                             searching = true
                             results.clear()
                             status = "Searching providers…"
-                            var succeeded = 0
+                            val provider = selectedProvider
                             var failed = 0
-                            providers.forEach { provider ->
-                                try {
-                                    results.addAll(provider.search(query.trim(), 1)?.items.orEmpty())
-                                    succeeded++
-                                } catch (_: Throwable) { failed++ }
+                            if (provider != null) {
+                                try { results.addAll(provider.search(query.trim(), 1)?.items.orEmpty()) }
+                                catch (_: Throwable) { failed++ }
                             }
-                            status = "Search complete: $succeeded provider(s) responded, $failed failed, ${results.size} result(s)."
+                            status = "Search complete: ${if (provider != null && failed == 0) 1 else 0} provider(s) responded, $failed failed, ${results.size} result(s)."
                             searching = false
                         }
                     },
@@ -217,24 +241,19 @@ private fun HomePage(onPlayStream: (String) -> Unit) {
             Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (query.isBlank() && homeRows.isNotEmpty()) {
-                    item { Text("Provider homepages", style = MaterialTheme.typography.titleLarge) }
+                    item { Text("Home · ${selectedProvider?.name ?: "Provider"}", style = MaterialTheme.typography.titleLarge) }
                     items(homeRows) { (section, result) ->
-                        Card(Modifier.fillMaxWidth().clickable(enabled = !detailLoading) {
+                        HomeCatalogCard(result = result, section = section, provider = selectedProvider, enabled = !detailLoading) {
                             selected = result
                             detailLoading = true
                             scope.launch {
-                                val provider = APIHolder.getApiFromNameNull(result.apiName)
+                                val provider = selectedProvider
                                 try {
                                     val loaded = provider?.load(result.url)
                                     if (loaded != null) { detailProvider = provider; detail = loaded; status = "Title details loaded." }
                                     else status = "The provider returned no title details."
                                 } catch (error: Throwable) { status = "Could not load title: ${error.message ?: error::class.simpleName}" }
                                 finally { detailLoading = false }
-                            }
-                        }) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(result.name, style = MaterialTheme.typography.titleMedium)
-                                Text(section, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -264,22 +283,29 @@ private fun HomePage(onPlayStream: (String) -> Unit) {
                             }
                         }
                     }) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(result.name, style = MaterialTheme.typography.titleMedium)
-                            Text(result.apiName, color = MaterialTheme.colorScheme.primary)
-                            Text(listOfNotNull(result.type?.name, result.quality?.name).joinToString(" · "))
-                            Text(result.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            PosterThumbnail(result.posterUrl, Modifier.width(104.dp).height(150.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(result.name, style = MaterialTheme.typography.titleMedium)
+                                Text(result.apiName, color = MaterialTheme.colorScheme.primary)
+                                Text(listOfNotNull(result.type?.name, result.quality?.name).joinToString(" · "))
+                            }
                         }
                     }
                 }
             }
         } else {
             val loaded = detail!!
-            Text(loaded.name, style = MaterialTheme.typography.headlineMedium)
-            Text("${loaded.type.name} · ${loaded.year ?: "Year unknown"} · ${loaded.apiName}")
-            loaded.plot?.takeIf { it.isNotBlank() }?.let { Text(it) }
-            loaded.tags?.takeIf { it.isNotEmpty() }?.let { Text("Genres: ${it.joinToString()}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            loaded.contentRating?.let { Text("Content rating: $it") }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                PosterThumbnail(loaded.posterUrl, Modifier.width(170.dp).height(245.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(loaded.name, style = MaterialTheme.typography.headlineMedium)
+                    Text("${loaded.type.name} · ${loaded.year ?: "Year unknown"} · ${loaded.apiName}")
+                    loaded.plot?.takeIf { it.isNotBlank() }?.let { Text(it) }
+                    loaded.tags?.takeIf { it.isNotEmpty() }?.let { Text("Genres: ${it.joinToString()}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    loaded.contentRating?.let { Text("Content rating: $it") }
+                }
+            }
             Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             val episodes: List<Episode> = when (loaded) {
@@ -332,8 +358,8 @@ private fun HomePage(onPlayStream: (String) -> Unit) {
                                 Text("${stream.quality}p · ${stream.type}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(stream.url, style = MaterialTheme.typography.bodySmall)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = { onPlayStream(stream.url) }) {
-                                        Text("Play in CloudStream")
+                                    Button(onClick = { playingUrl = stream.url }) {
+                                        Text("Play in app")
                                     }
                                     TextButton(onClick = {
                                         runCatching { Desktop.getDesktop().browse(URI(stream.url)) }
@@ -345,9 +371,117 @@ private fun HomePage(onPlayStream: (String) -> Unit) {
                     }
                 }
             }
+            playingUrl?.let { url ->
+                InlineDesktopPlayer(url = url, onClose = { playingUrl = null })
+            }
         }
 
         if (detailLoading) CircularProgressIndicator()
+    }
+}
+
+
+@Composable
+private fun HomeCatalogCard(
+    result: SearchResponse,
+    section: String,
+    provider: MainAPI?,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    var description by remember(result.url) { mutableStateOf<String?>(null) }
+    var descriptionLoading by remember(result.url) { mutableStateOf(true) }
+    LaunchedEffect(result.url, provider?.name) {
+        descriptionLoading = true
+        description = runCatching { provider?.load(result.url)?.plot?.takeIf { it.isNotBlank() } }.getOrNull()
+        descriptionLoading = false
+    }
+    Card(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick)) {
+        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            PosterThumbnail(result.posterUrl, Modifier.width(104.dp).height(150.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(result.name, style = MaterialTheme.typography.titleMedium)
+                Text(section, color = MaterialTheme.colorScheme.primary)
+                Text(listOfNotNull(result.type?.name, result.quality?.name).joinToString(" · "),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    description ?: if (descriptionLoading) "Loading description…" else "No description supplied by this provider.",
+                    maxLines = 4,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PosterThumbnail(url: String?, modifier: Modifier = Modifier) {
+    SwingPanel(
+        modifier = modifier,
+        factory = {
+            val label = JLabel("No poster").apply {
+                horizontalAlignment = JLabel.CENTER
+                verticalAlignment = JLabel.CENTER
+                preferredSize = Dimension(104, 150)
+            }
+            if (!url.isNullOrBlank()) {
+                Thread({
+                    runCatching {
+                        val connection = URL(url).openConnection()
+                        connection.connectTimeout = 10000
+                        connection.readTimeout = 15000
+                        connection.getInputStream().use { ImageIO.read(it) }
+                    }.getOrNull()?.let { image ->
+                        val scaled = image.getScaledInstance(104, 150, Image.SCALE_SMOOTH)
+                        SwingUtilities.invokeLater {
+                            label.icon = ImageIcon(scaled)
+                            label.text = ""
+                        }
+                    }
+                }, "cloudstream-poster-loader").apply { isDaemon = true }.start()
+            }
+            JPanel(java.awt.BorderLayout()).apply { add(label, java.awt.BorderLayout.CENTER) }
+        },
+        update = {},
+    )
+}
+
+@Composable
+private fun InlineDesktopPlayer(url: String, onClose: () -> Unit) {
+    var player by remember { mutableStateOf<EmbeddedMediaPlayerComponent?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { player?.mediaPlayer()?.controls()?.stop() }
+            runCatching { player?.release() }
+            player = null
+        }
+    }
+    LaunchedEffect(player, url) {
+        player?.let { active ->
+            runCatching { active.mediaPlayer().media().play(url) }
+                .onFailure { error = "Playback failed: ${it.message ?: it::class.simpleName}" }
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Now playing in CloudStream", style = MaterialTheme.typography.titleLarge)
+            TextButton(onClick = onClose) { Text("Close player") }
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        SwingPanel(
+            modifier = Modifier.fillMaxWidth().height(390.dp),
+            factory = {
+                try {
+                    EmbeddedMediaPlayerComponent().also { player = it }
+                } catch (failure: Throwable) {
+                    error = "The embedded video engine could not initialize. Install 64-bit VLC (with libVLC) and restart. ${failure.message ?: failure::class.simpleName}"
+                    JPanel(java.awt.BorderLayout()).apply { add(JLabel("Embedded video engine unavailable"), java.awt.BorderLayout.CENTER) }
+                }
+            },
+            update = {},
+        )
+        Text(url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
