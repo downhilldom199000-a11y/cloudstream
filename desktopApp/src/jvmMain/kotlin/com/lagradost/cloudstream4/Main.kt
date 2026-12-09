@@ -1,7 +1,9 @@
 package com.lagradost.cloudstream4
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,9 +39,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
@@ -58,6 +63,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import java.awt.Desktop
 import java.net.URI
 import java.net.URL
+import java.util.prefs.Preferences
 import java.awt.Dimension
 import java.awt.Image
 import javax.imageio.ImageIO
@@ -143,6 +149,8 @@ private fun HomePage() {
     var providerMenuExpanded by remember { mutableStateOf(false) }
     var playingUrl by remember { mutableStateOf<String?>(null) }
     var searching by remember { mutableStateOf(false) }
+    var homeLoading by remember { mutableStateOf(false) }
+    var homeError by remember { mutableStateOf<String?>(null) }
     var detailLoading by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Install a compatible JVM extension from Extensions to enable provider search.") }
     var selected by remember { mutableStateOf<SearchResponse?>(null) }
@@ -164,15 +172,30 @@ private fun HomePage() {
 
     LaunchedEffect(selectedProvider?.name) {
         homeRows.clear()
+        homeError = null
         val provider = selectedProvider ?: return@LaunchedEffect
-        if (!provider.hasMainPage) return@LaunchedEffect
-        provider.mainPage.filter { it.name.isNotBlank() }.forEach { page ->
-            runCatching {
-                val response = provider.getMainPage(1, MainPageRequest(page.name, page.data, page.horizontalImages))
-                response?.items.orEmpty().forEach { row ->
-                    row.list.forEach { item -> homeRows.add("${provider.name} · ${row.name}" to item) }
+        homeLoading = true
+        try {
+            if (!provider.hasMainPage || provider.mainPage.isEmpty()) {
+                homeError = "This provider does not publish a home catalogue."
+            } else {
+                var failures = 0
+                provider.mainPage.filter { it.name.isNotBlank() }.forEach { page ->
+                    try {
+                        val response = provider.getMainPage(1, MainPageRequest(page.name, page.data, page.horizontalImages))
+                        response?.items.orEmpty().forEach { row ->
+                            row.list.forEach { item -> homeRows.add("${provider.name} · ${row.name}" to item) }
+                        }
+                    } catch (_: Throwable) {
+                        failures++
+                    }
+                }
+                if (homeRows.isEmpty()) {
+                    homeError = if (failures > 0) "The provider's home catalogue could not be loaded." else "No suggestions were returned by this provider."
                 }
             }
+        } finally {
+            homeLoading = false
         }
     }
 
@@ -185,7 +208,7 @@ private fun HomePage() {
                 Text("CloudStream", style = MaterialTheme.typography.headlineLarge)
                 Text(if (detail == null) "Browse a provider catalogue" else "Title details", color = MaterialTheme.colorScheme.primary)
             }
-            if (detail != null) {
+            if (detail != null && playingUrl == null) {
                 TextButton(onClick = {
                     detail = null
                     selected = null
@@ -207,6 +230,7 @@ private fun HomePage() {
                             selectedProviderName = provider.name
                             providerMenuExpanded = false
                             results.clear()
+                            query = ""
                         })
                     }
                 }
@@ -215,7 +239,7 @@ private fun HomePage() {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = { query = it; if (it.isBlank()) results.clear() },
                     modifier = Modifier.weight(1f),
                     label = { Text("Search movies and shows") },
                     singleLine = true,
@@ -242,6 +266,12 @@ private fun HomePage() {
             }
             Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (query.isBlank() && homeLoading) {
+                    item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { CircularProgressIndicator(); Text("Loading provider suggestions…") } }
+                }
+                if (query.isBlank() && !homeLoading && homeRows.isEmpty()) {
+                    item { Text(homeError ?: "No home suggestions available.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
                 if (query.isBlank() && homeRows.isNotEmpty()) {
                     item { Text("Home · ${selectedProvider?.name ?: "Provider"}", style = MaterialTheme.typography.titleLarge) }
                     items(homeRows) { (section, result) ->
@@ -322,13 +352,15 @@ private fun HomePage() {
                 else -> null
             }
 
-            Button(
-                enabled = !extracting && (movieData != null || episodes.isNotEmpty()),
-                onClick = {
-                    val data = movieData ?: return@Button
-                    scope.launch { extractLinks(detailProvider, data, streams, { extracting = it }, { status = it }) }
-                },
-            ) { Text(if (extracting) "Finding streams…" else "Find streams") }
+            if (movieData != null) {
+                Button(enabled = !extracting, onClick = {
+                    scope.launch {
+                        extractLinks(detailProvider, movieData, streams, { extracting = it }, { status = it })
+                        val best = chooseBestStream(streams.toList())
+                        if (best != null) playingUrl = best.url
+                    }
+                }) { Text(if (extracting) "Preparing playback…" else "Play movie") }
+            }
 
             if (episodes.isNotEmpty()) {
                 Text("Episodes", style = MaterialTheme.typography.titleLarge)
@@ -341,8 +373,12 @@ private fun HomePage() {
                                     Text(listOfNotNull(episode.season?.let { "Season $it" }, episode.episode?.let { "Episode $it" }).joinToString(" · "))
                                 }
                                 Button(enabled = !extracting, onClick = {
-                                    scope.launch { extractLinks(detailProvider, episode.data, streams, { extracting = it }, { status = it }) }
-                                }) { Text("Find streams") }
+                                    scope.launch {
+                                        extractLinks(detailProvider, episode.data, streams, { extracting = it }, { status = it })
+                                        val best = chooseBestStream(streams.toList())
+                                        if (best != null) playingUrl = best.url
+                                    }
+                                }) { Text(if (extracting) "Preparing…" else "Play") }
                             }
                         }
                     }
@@ -351,31 +387,23 @@ private fun HomePage() {
                 Spacer(Modifier.weight(1f))
             }
 
-            if (streams.isNotEmpty()) {
-                Text("Available streams", style = MaterialTheme.typography.titleLarge)
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(streams) { stream ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(stream.name, style = MaterialTheme.typography.titleMedium)
-                                Text("${stream.quality}p · ${stream.type}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(stream.url, style = MaterialTheme.typography.bodySmall)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = { playingUrl = stream.url }) {
-                                        Text("Play in app")
-                                    }
-                                    TextButton(onClick = {
-                                        runCatching { Desktop.getDesktop().browse(URI(stream.url)) }
-                                            .onFailure { status = "Could not open stream URL: ${it.message}" }
-                                    }) { Text("Open externally") }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            // Stream selection stays automatic: the highest available quality is selected
+            // unless the user chooses a quality cap in Settings.
             playingUrl?.let { url ->
-                InlineDesktopPlayer(url = url, onClose = { playingUrl = null })
+                Dialog(
+                    onDismissRequest = { playingUrl = null },
+                    properties = DialogProperties(usePlatformDefaultWidth = false),
+                ) {
+                    NetflixDesktopPlayer(
+                        url = url,
+                        title = loaded.name,
+                        onClose = { playingUrl = null },
+                        onOpenExternally = {
+                            runCatching { Desktop.getDesktop().browse(URI(url)) }
+                                .onFailure { status = "Could not open stream URL: ${it.message}" }
+                        },
+                    )
+                }
             }
         }
 
@@ -451,9 +479,19 @@ private fun PosterThumbnail(url: String?, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun InlineDesktopPlayer(url: String, onClose: () -> Unit) {
+private fun NetflixDesktopPlayer(
+    url: String,
+    title: String,
+    onClose: () -> Unit,
+    onOpenExternally: () -> Unit,
+) {
     var player by remember { mutableStateOf<EmbeddedMediaPlayerComponent?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var isPlaying by remember { mutableStateOf(true) }
+    var positionMs by remember { mutableStateOf(0L) }
+    var durationMs by remember { mutableStateOf(0L) }
+    var seekValue by remember { mutableStateOf(0f) }
+
     DisposableEffect(Unit) {
         onDispose {
             runCatching { player?.mediaPlayer()?.controls()?.stop() }
@@ -467,26 +505,88 @@ private fun InlineDesktopPlayer(url: String, onClose: () -> Unit) {
                 .onFailure { error = "Playback failed: ${it.message ?: it::class.simpleName}" }
         }
     }
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Now playing in CloudStream", style = MaterialTheme.typography.titleLarge)
-            TextButton(onClick = onClose) { Text("Close player") }
+    LaunchedEffect(player) {
+        while (true) {
+            player?.let { active ->
+                runCatching {
+                    val status = active.mediaPlayer().status()
+                    durationMs = status.length().coerceAtLeast(0L)
+                    positionMs = status.time().coerceAtLeast(0L)
+                    if (durationMs > 0L) seekValue = (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+                }
+            }
+            kotlinx.coroutines.delay(500)
         }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        SwingPanel(
-            modifier = Modifier.fillMaxWidth().height(390.dp),
-            factory = {
-                try {
-                    EmbeddedMediaPlayerComponent().also { player = it }
-                } catch (failure: Throwable) {
-                    error = "The embedded video engine could not initialize. Install 64-bit VLC (with libVLC) and restart. ${failure.message ?: failure::class.simpleName}"
-                    JPanel(java.awt.BorderLayout()).apply { add(JLabel("Embedded video engine unavailable"), java.awt.BorderLayout.CENTER) }
+    }
+
+    Column(
+        Modifier.fillMaxSize().background(Color(0xFF080808)).padding(horizontal = 24.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("CLOUDSTREAM", color = Color(0xFFE50914), style = MaterialTheme.typography.labelLarge)
+                Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge)
+            }
+            TextButton(onClick = onClose) { Text("✕  Close", color = Color.White) }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black)) {
+            SwingPanel(
+                modifier = Modifier.fillMaxSize(),
+                factory = {
+                    try {
+                        EmbeddedMediaPlayerComponent().also { player = it }
+                    } catch (failure: Throwable) {
+                        error = "VLC/libVLC is unavailable. The current build does not bundle VLC's native engine. ${failure.message ?: failure::class.simpleName}"
+                        JPanel(java.awt.BorderLayout()).apply {
+                            background = java.awt.Color.BLACK
+                            add(JLabel("VIDEO ENGINE UNAVAILABLE", JLabel.CENTER).apply { foreground = java.awt.Color.WHITE }, java.awt.BorderLayout.CENTER)
+                        }
+                    }
+                },
+                update = {},
+            )
+            if (error != null) {
+                Text(error!!, color = Color.White, modifier = Modifier.align(androidx.compose.ui.Alignment.Center).padding(24.dp))
+            }
+        }
+        Slider(
+            value = seekValue,
+            onValueChange = { seekValue = it },
+            onValueChangeFinished = {
+                if (durationMs > 0L) runCatching {
+                    player?.mediaPlayer()?.controls()?.setTime((durationMs * seekValue).toLong())
                 }
             },
-            update = {},
+            enabled = player != null && durationMs > 0L,
         )
-        Text(url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(formatPlayerTime(positionMs), color = Color.LightGray)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(enabled = player != null, onClick = {
+                    if (isPlaying) player?.mediaPlayer()?.controls()?.pause()
+                    else player?.mediaPlayer()?.controls()?.play()
+                    isPlaying = !isPlaying
+                }) { Text(if (isPlaying) "Pause" else "Resume") }
+                TextButton(onClick = onOpenExternally) { Text("Open externally", color = Color.White) }
+            }
+            Text(formatPlayerTime(durationMs), color = Color.LightGray)
+        }
     }
+}
+
+private fun chooseBestStream(streams: List<ExtractorLink>): ExtractorLink? {
+    if (streams.isEmpty()) return null
+    val cap = DesktopPlaybackPreferences.maxQuality
+    val eligible = if (cap <= 0) streams else streams.filter { it.quality <= cap }.ifEmpty { streams }
+    return eligible.maxByOrNull { it.quality }
+}
+
+private object DesktopPlaybackPreferences {
+    private val preferences = Preferences.userNodeForPackage(DesktopPlaybackPreferences::class.java)
+    var maxQuality: Int
+        get() = preferences.getInt("maxPlaybackQuality", 0)
+        set(value) { preferences.putInt("maxPlaybackQuality", value) }
 }
 
 private suspend fun extractLinks(
@@ -642,6 +742,8 @@ private fun SettingsPage() {
     var suggestions by remember { mutableStateOf(settings.ui.searchSuggestions.get()) }
     var proxy by remember { mutableStateOf(settings.general.jsdelivrProxy.get()) }
     var downloadPath by remember { mutableStateOf(settings.general.downloadPath.get()) }
+    var qualityMenuExpanded by remember { mutableStateOf(false) }
+    var maxQuality by remember { mutableStateOf(DesktopPlaybackPreferences.maxQuality) }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(28.dp),
@@ -689,6 +791,21 @@ private fun SettingsPage() {
                 proxy = it
                 settings.general.jsdelivrProxy.set(it)
             })
+        }
+        Text("Playback quality", style = MaterialTheme.typography.titleMedium)
+        Text("Auto chooses the highest quality returned by the provider. You can set a maximum here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box {
+            Button(onClick = { qualityMenuExpanded = true }) {
+                Text(if (maxQuality == 0) "Auto (best quality)" else "Up to ${maxQuality}p")
+            }
+            DropdownMenu(expanded = qualityMenuExpanded, onDismissRequest = { qualityMenuExpanded = false }) {
+                listOf(0, 480, 720, 1080, 1440, 2160).forEach { quality ->
+                    DropdownMenuItem(
+                        text = { Text(if (quality == 0) "Auto (best quality)" else "Up to ${quality}p") },
+                        onClick = { maxQuality = quality; DesktopPlaybackPreferences.maxQuality = quality; qualityMenuExpanded = false },
+                    )
+                }
+            }
         }
         Text("Download folder", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
