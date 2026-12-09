@@ -1,4 +1,5 @@
 name: Windows desktop build
+# Re-run packaging after desktop player compile fixes.
 
 on:
   push:
