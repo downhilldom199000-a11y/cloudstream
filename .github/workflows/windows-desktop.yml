@@ -63,6 +63,23 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
 
+      - name: Download official VLC runtime for in-app playback
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "3.0.24"
+          $archive = Join-Path $env:RUNNER_TEMP "vlc-$version-win64.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "vlc-runtime"
+          $resources = Join-Path $PWD "desktopApp/resources/windows-x64/vlc"
+          New-Item -ItemType Directory -Force $extract | Out-Null
+          Invoke-WebRequest -Uri "https://download.videolan.org/pub/videolan/vlc/last/win64/vlc-$version-win64.zip" -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $root = Get-ChildItem $extract -Directory | Select-Object -First 1
+          if (-not $root -or -not (Test-Path (Join-Path $root.FullName "libvlc.dll"))) { throw "Official VLC archive did not contain libvlc.dll." }
+          New-Item -ItemType Directory -Force (Split-Path $resources) | Out-Null
+          Copy-Item $root.FullName $resources -Recurse -Force
+          if (-not (Test-Path (Join-Path $resources "plugins"))) { throw "VLC plugin directory is missing." }
+          "Bundled VLC $version from the official VideoLAN Windows archive."
       - name: Build Windows EXE and MSI installers
         shell: pwsh
         run: .\gradlew.bat :desktopApp:packageReleaseExe :desktopApp:packageReleaseMsi --stacktrace
