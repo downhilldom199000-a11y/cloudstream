@@ -58,8 +58,6 @@ compose.desktop {
             packageName = "CloudStream"
             packageVersion = "1.0.2"
 
-            // Bundle the official Windows VLC runtime alongside the application.
-            appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             // Do not set iconFile until a real .ico asset is committed.
             // Compose Desktop/jpackage uses its default application icon otherwise.
             windows {
