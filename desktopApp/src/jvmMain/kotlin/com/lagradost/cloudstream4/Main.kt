@@ -27,6 +27,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -188,6 +189,7 @@ private fun HomePage() {
                 TextButton(onClick = {
                     detail = null
                     selected = null
+                    playingUrl = null
                     streams.clear()
                     status = "Choose a title from search results."
                 }) { Text("Back to results") }
@@ -263,6 +265,7 @@ private fun HomePage() {
                         selected = result
                         detailLoading = true
                         detail = null
+                        playingUrl = null
                         streams.clear()
                         status = "Loading title details…"
                         scope.launch {
@@ -430,6 +433,7 @@ private fun PosterThumbnail(url: String?, modifier: Modifier = Modifier) {
                         val connection = URL(url).openConnection()
                         connection.connectTimeout = 10000
                         connection.readTimeout = 15000
+                        connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
                         connection.getInputStream().use { ImageIO.read(it) }
                     }.getOrNull()?.let { image ->
                         val scaled = image.getScaledInstance(104, 150, Image.SCALE_SMOOTH)
