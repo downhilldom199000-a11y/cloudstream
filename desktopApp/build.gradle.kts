@@ -53,14 +53,15 @@ compose.desktop {
             // This fork targets Windows desktop only. Keep Android builds in :app unchanged.
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "CloudStream"
-            packageVersion = "1.0.0"
+            packageVersion = "1.0.1"
 
             // Bundle the official Windows VLC runtime alongside the application.
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             // Do not set iconFile until a real .ico asset is committed.
             // Compose Desktop/jpackage uses its default application icon otherwise.
             windows {
-                // A stable upgrade UUID should be added before publishing upgrades to end users.
+                // Keep this UUID stable so future MSI releases upgrade this installation.
+                upgradeUuid = "6f3b2a91-8d74-4c16-a5e2-91b7d03f6248"
             }
         }
     }
